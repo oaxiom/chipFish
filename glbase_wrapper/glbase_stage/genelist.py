@@ -4,21 +4,33 @@ behaves like a normal list, but each element contains a heterogenous set of data
 
 """
 
-import sys, os, csv, copy, random, pickle, re, numpy, scipy, gzip, functools
-
+import copy
+import csv
+import gzip
+import random
+import re
+from collections.abc import Iterable
 from operator import itemgetter
+from typing import Any
 
-from . import config
-from . import utils
+import numpy
+import scipy
+
+from . import config, utils
+from .base_genelist import _base_genelist
+from .draw import draw
+from .errors import (
+    ArgumentError,
+    AssertionError,
+    UnRecognisedCSVFormatError,
+)
+from .format import _load_hmmer_domtbl, _load_hmmer_tbl, sniffer, sniffer_tsv
 from .helpers import *
 from .location import location
-from .draw import draw
-from .errors import AssertionError, UnRecognisedCSVFormatError, UnrecognisedFileFormatError, ArgumentError
 from .progress import progressbar
-from .base_genelist import _base_genelist
-from .format import sniffer, sniffer_tsv, _load_hmmer_tbl, _load_hmmer_domtbl
 
-class Genelist(_base_genelist): # gets a special uppercase for some dodgy code in map() I don't dare refactor.
+
+class Genelist(_base_genelist):
     """
     **Purpose**
         This is a class container for any arrangement of heterogenous data.
@@ -130,12 +142,16 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
             gl = genelist(..., format=format.full_bed)
 
     """
-    def __init__(self, filename=None, loadable_list=None, gzip=False, **kargs):
-        # This call signature is used in a few places, so modify with care
-        valig_args = ["name", "format", "force_tsv",]
-        for k in kargs:
-            if k not in valig_args:
-                raise ArgumentError(self.__init__, k)
+    def __init__(self,
+                 filename: str | None = None,
+                 loadable_list: Iterable | None = None,
+                 format: Any = None,
+                 expn: Any = None,
+                 gzip: bool = False,
+                 name: str | None = None,
+                 force_tsv: bool = False,
+                 **kargs: Any
+                 ):
 
         self.linearData = []
         self.dataByChr = None # this is private, use get by loc.
@@ -146,27 +162,30 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         self.__deathline = None # Error reporting in load_CSV()
         self.__deathindx = None
 
-        format = sniffer
-        if "format" in kargs:
-            format = kargs["format"] # I expect a filename = is coming.
-
-        if "force_tsv" in kargs and kargs["force_tsv"]:
-            format["force_tsv"] = True
-
         if filename:
-            if "format" in kargs:
+            if format:
+                if force_tsv:
+                    format["force_tsv"] = True
+
                 self.load(filename=filename, format=format, gzip=gzip)
+
             else:
                 raise AssertionError('Due to excessive ambiguity the sniffing function of genelists has been removed and you now MUST provide a format argument, you can reenable this feature by specifying the sniffer: format=format.sniffer')
 
             config.log.info(f"genelist: loaded '{filename}' found {len(self.linearData):,} items")
+
         elif loadable_list:
             self.load_list(loadable_list)
 
-        if "name" in kargs: # Here so it overrides anything above.
-            self.name = kargs["name"]
+        if name: # Here so it overrides anything above.
+            self.name = name
 
-    def load(self, filename=None, format=None, gzip=False, **kargs):
+    def load(self,
+             filename: str | None = None,
+             format=None,
+             gzip: bool = False,
+             **kargs
+             ):
         """
         **Purpose**
 
@@ -194,6 +213,7 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         self.path = os.path.split(os.path.realpath(filename))[0]
         self.filename = os.path.split(os.path.realpath(filename))[1]
         self.fullfilename = filename
+
         if self.filename.find(".") != -1:
             self.name = "".join(self.filename.split(".")[:-1])
         else:
@@ -211,14 +231,17 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
                         pass
                     self._optimiseData()
                     return True
+
                 if format["special"] == "hmmer_tbl":
                     self.linearData = _load_hmmer_tbl(filename, gzip=gzip)
                     self._optimiseData()
                     return True
+
                 elif format['special'] == 'hmmer_domtbl':
                     self.linearData = _load_hmmer_domtbl(filename, gzip=gzip)
                     self._optimiseData()
                     return True
+
         else:
             raise AssertionError('Due to excessive ambiguity the sniffing function of genelists has been removed and you now MUST provide a format argument')
 
@@ -230,36 +253,37 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
 
         return True  # must have made it to one - if it fails it should trigger
 
-    def loadCSV(self, filename=None, format=None, **kargs):
+    def loadCSV(self,
+                filename: str | None = None,
+                format=None,
+                **kargs
+                ):
         """
         **Purpose**
-
-        load a CSV file into the genelist
+            Load a CSV file into the genelist
 
         **Arguments**
+            filename
+                absolute filename (including path) to the actual file.
+                can include path short cuts (e.g. "./", "../" etc)
 
-        filename
-            absolute filename (including path) to the actual file.
-            can include path short cuts (e.g. "./", "../" etc)
+            format (Optional, default = "sniffer" (ie. guess))
+                format specifer, see format.py and helpers.py and the
+                documentation on how to write a valid format specifier
 
-        format (Optional, default = "sniffer" (ie. guess))
-            format specifer, see format.py and helpers.py and the
-            documentation on how to write a valid format specifier
+            force_tsv (Optional, default=False)
+                if you don't send a format specifier, but want to force the
+                genelist to load as a tsv, you can set this flag to True.
+                NOTE: If you send a format argument then this argument is ignored!
 
-        force_tsv (Optional, default=False)
-            if you don't send a format specifier, but want to force the
-            genelist to load as a tsv, you can set this flag to True.
-            NOTE: If you send a format argument then this argument is ignored!
+                As another option, you can use the sniffer_tsv format specifier
 
-            As another option, you can use the sniffer_tsv format specifier
-
-        name (Optional, Default = based on the filename)
-            name of the genelist, used intermittently as labels in
-            figures and the like.
+            name (Optional, Default = based on the filename)
+                name of the genelist, used intermittently as labels in
+                figures and the like.
 
         **Result**
-
-        fills the genelist with the CSV table.
+            Fills the genelist with the CSV table.
         """
         assert os.path.isfile(os.path.realpath(filename)), f"File {filename} not found"
 
@@ -270,15 +294,16 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
 
         # decide whether to respect the force_tsv arg.
         if not format:
-            if "force_tsv" in kargs and kargs["force_tsv"]:
+            if kargs.get("force_tsv"):
                 format = sniffer_tsv
             else:
                 format = sniffer
 
-        if "debug" in format and format["debug"]:
+        if format.get("debug"):
             print("--------")
             print("DEBUG load:")
             self._loadCSV(filename=self.fullfilename, format=format, **kargs)
+
         else:
             try:
                 self._loadCSV(filename=self.fullfilename, format=format, **kargs)
@@ -286,7 +311,7 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
                 # oh dear. Die.
                 if self.__deathline:
                     config.log.error(f"Died on line: '{self.__deathline}'")
-                raise UnRecognisedCSVFormatError("'%s' appears mangled, the file does not fit the format specifier" % self.fullfilename, self.fullfilename, format)
+                raise UnRecognisedCSVFormatError(f"'{self.fullfilename}' appears mangled, the file does not fit the format specifier", self.fullfilename, format)
 
     def _loadCSV(self, **kargs):
         """
@@ -305,16 +330,14 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         format = kargs["format"]
 
         temp_data = []
-        if 'gzip' in kargs and kargs['gzip']:
+        if kargs.get('gzip'):
             oh = gzip.open(filename, "rt")
         else:
             oh = open(filename, "rt")
 
-        if "force_tsv" in kargs and kargs["force_tsv"]: # force_tsv takes priority
+        if kargs.get("force_tsv") or format.get("force_tsv"): # force_tsv takes priority
             reader = csv.reader(oh, dialect=csv.excel_tab)
-        elif "force_tsv" in format and format["force_tsv"]:
-            reader = csv.reader(oh, dialect=csv.excel_tab)
-        elif "dialect" in format and format["dialect"]:
+        elif format.get("dialect"):
             reader = csv.reader(oh, dialect=format["dialect"])
         else:
             reader = csv.reader(oh)
@@ -324,7 +347,7 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         else:
             skiplines = 0 # skip any header row by default.
 
-        if "skiptill" in format and format["skiptill"]:
+        if format.get("skiptill"):
             skiptill = format["skiptill"]
         else:
             skiptill = "Done" # This is done as truth testing fails as format["skiptill"] != None
@@ -368,22 +391,22 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
                     skiptill = "Done"
                 continue
 
-            if "__column_must_be_used" in format and format["__column_must_be_used"]:
+            if format.get("__column_must_be_used"):
                 if not column[format["__column_must_be_used"]]:
                     continue # Omit data when this particular column is blank
 
-            if "endwith" in format and format["endwith"]:
+            if format.get("endwith"):
                 if True in [format["endwith"] in item for item in column]:
                     break
 
-            if "debug" in format and format["debug"]:
+            if format.get("debug"):
                 debug_line += 1
                 print(f"{index}:'{column}'")
                 if isinstance(format["debug"], int) and debug_line > format["debug"]:
                     break # If an integer, collect that many items.
 
             if column[0] not in typical_headers:
-                if "commentlines" in format and format["commentlines"]:
+                if format.get("commentlines"):
                     if column[0][0] == format["commentlines"]:
                         continue
 
@@ -471,20 +494,20 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
 
         return True
 
-    def isChromosomeAvailable(self, chromosome):
+    def isChromosomeAvailable(self, chromosome:str) -> bool:
         """
         you must check me before trying to access dataByChr[]
         """
         return chromosome in self.dataByChr
 
-    def getAllUnorderedData(self):
+    def getAllUnorderedData(self) -> list:
         """
         (Obselete?)
         return the list of unordered data
         """
         return self.linearData
 
-    def _findDataByKeyLazy(self, key, value):    # override????? surely find?
+    def _findDataByKeyLazy(self, key, value) -> list | None:    # override????? surely find?
         """
         (Internal)
 
@@ -506,7 +529,7 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
             item_indeces = self.qkeyfind[key][value]
 
         if item_indeces:
-            return([self.linearData[i] for i in item_indeces])
+            return [self.linearData[i] for i in item_indeces]
         return None
 
     def get(self, key, value, mode="greedy"):
@@ -550,7 +573,7 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         if r:
             newl = self.shallowcopy() # shallowcopy for once as we will load in our own list.
             newl.load_list(r)
-            return(newl)
+            return newl
         return None
 
     def index(self, key, value):
@@ -574,15 +597,6 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         assert value, "index: must send value"
 
         return min(self.qkeyfind[key][value])
-
-    def _findAllLabelsByKey(self, key):
-        """
-        (Internal)
-        Returns a 1D list of all the values under Key.
-        Most useful for things like geneList["Symbol"]
-        geneList["entrez"]
-        """
-        return [x[key] for x in self.linearData]
 
     def _findByLabel(self, key, value):
         """
@@ -616,7 +630,10 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
                     ret.append(item)
         return ret
 
-    def saveTSV(self, filename=None, **kargs):
+    def saveTSV(self,
+                filename:str | None = None,
+                **kargs
+                ) -> None:
         """
         **Purpose**
             save the geneList or similar object as a tsv
@@ -669,7 +686,11 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         """
         self.saveCSV(filename, tsv=True, **kargs)
 
-    def saveCSV(self, filename=None, no_header=False, **kargs):
+    def saveCSV(self,
+                filename:str | None = None,
+                no_header:bool = False,
+                **kargs
+                ) -> None:
         """
         **Purpose**
 
@@ -728,7 +749,7 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
             if k not in valig_args:
                 raise ArgumentError(self.saveCSV, k)
 
-        if 'gzip' in kargs and kargs['gzip']:
+        if kargs.get('gzip'):
             oh = gzip.open(filename, "wt")
         else:
             oh = open(filename, "w")
@@ -736,9 +757,9 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         if not self.linearData: # data is empty, fail graciously.
             config.log.error(f"csv file '{filename}' is empty, no file written")
             oh.close()
-            return None
+            return
 
-        if "tsv" in kargs and kargs["tsv"]:
+        if kargs.get("tsv"):
             writer = csv.writer(oh, dialect=csv.excel_tab)
         else:
             writer = csv.writer(oh)
@@ -768,9 +789,12 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
             writer.writerow(line)
         oh.close()
         config.log.info(f"Saved '{filename}'")
-        return None
+        return
 
-    def saveFASTA(self, filename=None, seq_key="seq", **kargs):
+    def saveFASTA(self,
+                  filename:str | None = None,
+                  seq_key:str = "seq",
+                  **kargs):
         """
         **Purpose**
 
@@ -827,8 +851,14 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         config.log.info(f"Saved FASTA file: {filename}")
         return True
 
-    def saveBED(self, filename=None, extra_keys=None, id=None, score=None, uniqueID=False, loc_only=False,
-        **kargs):
+    def saveBED(self,
+                filename:str | None = None,
+                extra_keys=None,
+                id=None,
+                score=None,
+                uniqueID=False,
+                loc_only:bool = False,
+                **kargs):
         """
         **Purpose**
             save the genelist in bed format
@@ -887,7 +917,7 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         """
         assert 'loc' in self.keys(), 'This list has no "loc" key'
 
-        if 'gzip' in kargs and kargs['gzip']:
+        if kargs.get('gzip'):
             oh = gzip.open(filename, "wt")
         else:
             oh = open(filename, "w")
@@ -897,7 +927,7 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
             if not loc_only:
                 if uniqueID:
                     if id:
-                        todo += [f"{str(item[id])}-{index}"]
+                        todo += [f"{item[id]!s}-{index}"]
                     else:
                         todo += ["%s-%s" % (self.name.replace(' ', '_'), index)]
                 else:
@@ -913,8 +943,14 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         config.log.info(f"Saved '{filename}' BED file")
         return filename
 
-    def saveGTF(self, filename=None, strand=None, source=None, feature=None, score=None, frame=None,
-        loc=None, **kargs):
+    def saveGTF(self,
+                filename:str = None,
+                strand=None,
+                source=None,
+                feature=None,
+                score=None,
+                loc=None,
+                **kargs):
         """
         **Purpose**
             save the data as a gtf.
@@ -1006,9 +1042,10 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
                 oh.write("%s\n" % out)
                 #break
         config.log.info("Saved '%s' GTF file" % filename)
-        return None
 
-    def sort(self, key=None, reverse=False):
+    def sort(self,
+             key=None,
+             reverse=False):
         """
         Sort the data into a particular order based on key.
         This sorts the list in-place in the same style as Python.
@@ -1042,7 +1079,7 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         self._optimiseData()
         return True
 
-    def shuffle(self, key=None, reverse=False):
+    def shuffle(self) -> None:
         """
         Randomly shuffle the order of the genelist
 
@@ -1059,7 +1096,6 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         self.linearData = newl
 
         self._optimiseData()
-        return True
 
     '''
     def multi_sort(self, keys):
@@ -1092,7 +1128,7 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         return True
     '''
 
-    def reverse(self):
+    def reverse(self) -> bool:
         """
         reverse the order of the list, in place.
 
@@ -1108,7 +1144,10 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         self._optimiseData() # just in case.
         return True
 
-    def getValuesInRange(self, key=None, low=None, high=None):
+    def getValuesInRange(self,
+                         key=None,
+                         low=None,
+                         high=None):
         """
         **Purpose**
             make a new list with all values in key that are between low and high
@@ -1146,7 +1185,7 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         """
         (Override)
         There may be some obscure failures with this item - to do with
-        returned lists. IF you send a [ {} ... {} ] like object
+        returned lists. If you send a [ {} ... {} ] like object
         derived from a genelist then it will fail (but then it should?)
         but if you use slices it should be okay:
         a = genelist[0] # returns a single dict
@@ -1201,39 +1240,35 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
 
         return "\n".join(out)
 
-    def _collectIdenticalKeys(self, gene_list):
+    def _collectIdenticalKeys(self,
+                              gene_list:list):
         """
         (Internal)
         returns a list of keys in common between this list and gene_list
         """
         return list(set(self.keys()) & set(gene_list.keys()))
 
-    def getColumns(self, return_keys=None):
+    def getColumns(self,
+                   return_keys:list):
         """
         **Purpose**
             return a new genelist only containing the columns specified in return _keys (a list)
         """
-        assert isinstance(return_keys, list), "return_keys must have a list"
-
         newl = self.shallowcopy()
-        newl.linearData = []
 
-        for item in self.linearData:
-            newl.linearData.append(dict((k, item[k]) for k in return_keys)) # hack for lack of dict comprehension
-            # assumes all keys are in the dict
+        newl.linearData = [dict((k, item[k]) for k in return_keys) for item in self.linearData]
 
         newl._optimiseData()
         config.log.info("getColumns: got only the columns: %s" % ", ".join(return_keys))
         return newl
 
-    def getGeneSet(self, key=None, list_of_items=None, use_re=True, **kargs):
-        """
-        Deprecated, see getRowsByKey
-        """
-        return self.getRowsByKey(key=key, list_of_values=list_of_items, use_re=use_re, **kargs)
-
-    def getRowsByKey(self, key=None, values=None, use_re=True, case_sensitive=True,
-        silent=False, **kargs):
+    def getRowsByKey(self,
+                     key=None,
+                     values=None,
+                     use_re:bool = True,
+                     case_sensitive:bool = True,
+                     silent:bool = False,
+                     **kargs):
         """
         **Purpose**
             extract all rows from a genelist for which the values in key are in the
@@ -1318,13 +1353,12 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         return newl
 
     def filter_remove_noncanonical_chromosomes(self,
-        key=None,
-        canonical_names=None,
-        trim_chr_if_present=True
+        key:str = None,
+        canonical_names:Iterable = None,
         ):
         '''
         **Purpose**
-            Remove all locations in htis genelist that do not match any one of the
+            Remove all locations in this genelist that do not match any one of the
             canonical_names
 
         **Arguments**
@@ -1347,11 +1381,15 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         newgl.linearData = newl
         newgl._optimiseData()
 
-        config.log.info(f'filter_remove_noncanonical_choromosomes: Kept {len(newl)} matching entries')
+        config.log.info(f'filter_remove_noncanonical_chromosomes: Kept {len(newl)} matching entries')
 
         return newgl
 
-    def filter_by_in(self, key=None, value=None, remove=True, **kargs):
+    def filter_by_in(self,
+                     key: str = None,
+                     value=None,
+                     remove: bool = True
+                     ):
         """
         **Purpose**
             filter the genelist, and
@@ -1386,16 +1424,20 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
 
         if remove:
             newl = [item for item in newgl.linearData if value not in item[key]]
-            config.log.info('filter_by_in: Removed {} entries'.format(len(self) - len(newl)))
+            config.log.info(f'filter_by_in: Removed {len(self) - len(newl)} entries')
         else:
             newl = [item for item in newgl.linearData if value in item[key]]
-            config.log.info('filter_by_in: Kept {} matching entries'.format(len(self) - len(newl)))
+            config.log.info(f'filter_by_in: Kept {len(self) - len(newl)} matching entries')
 
         newgl.linearData = newl
         newgl._optimiseData()
         return newgl
 
-    def filter_by_value(self, key=None, evaluator=None, value=None, **kargs):
+    def filter_by_value(self,
+                        key:str = None,
+                        evaluator=None,
+                        value=None,
+                        **kargs):
         """
         **Purpose**
             Filter data based on a key with some numeric data.
@@ -1457,8 +1499,15 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         config.log.info("filter_by_value: Filtered expression for ['%s' %s %s], found: %s" % (key, evaluator, value, len(ret)))
         return ret
 
-    def map(self, genelist=None, peaklist=None, microarray=None, genome=None, key=None,
-        greedy=True, logic="and", silent=False, **kargs):
+    def map(self,
+            genelist=None,
+            peaklist=None,
+            genome=None,
+            key:str = None,
+            greedy:bool = True,
+            logic:str = "and",
+            silent:bool = False,
+            **kargs):
         """
         **Purpose**
             map() merges two genelist-like objects and outputs a new genelist.
@@ -1534,7 +1583,7 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
             right hand side of the function.
 
         """
-        valid_args = ("genelist", "peaklist", "microarray", "key",
+        valid_args = ("genelist", "peaklist", "key",
             "image_filename", "title", "venn_proportional", "greedy")
         for k in kargs:
             if not k in valid_args:
@@ -1545,14 +1594,12 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         if repr(genelist) == "glbase.delayedlist": # delayedlists will fail an assertion
             gene_list = genelist
         else:
-            assert genome or genelist or peaklist or microarray, "map: No valid genelist specified"
+            assert genome or genelist or peaklist, "map: No valid genelist specified"
 
         if genelist:
             gene_list = genelist
         if peaklist:
             gene_list = peaklist
-        if microarray:
-            gene_list = microarray
         if genome:
             gene_list = genome
 
@@ -1611,12 +1658,12 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
 
             p.update(index)
 
-        if "image_filename" in kargs and kargs["image_filename"]:
+        if kargs.get("image_filename"):
             if not greedy:
                 config.log.warning("map: greedy=False, this can lead to inaccurate results in the Venn diagram")
 
             venn_proportional = False
-            if "venn_proportional" in kargs and kargs["venn_proportional"]:
+            if kargs.get("venn_proportional"):
                 venn_proportional = True
 
             title = "".join(kargs["image_filename"].split(".")[:-1]) # guess a title
@@ -1642,10 +1689,12 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
 
         if len(newl.linearData):
             newl._optimiseData()
-            return(newl)
+            return newl
         return None
 
-    def _findNearbyGenes(self, coords, distance=10000):
+    def _findNearbyGenes(self,
+                         coords,
+                         distance:int = 10000):
         """
         expects:
         coords = chr1:10000-10002
@@ -1682,8 +1731,12 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
                 ret.append(line)
         return ret
 
-    def annotate(self, genelist=None, key_to_match="loc", distance=10000, window=2000,
-        image_filename=None, closest_only=False, **kargs):
+    def annotate(self,
+                 genelist=None,
+                 key_to_match:str = "loc",
+                 distance:int = 10000,
+                 closest_only:bool = False,
+                 **kargs):
         """
         **Purpose**
             Annotate some other genelist with this list (usually a genome or expression data set).
@@ -1706,12 +1759,6 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
 
             distance
                The distance (in base pairs) to look for a match.
-
-            window (Optional)
-                annotate() draws a histogram of the distance to the
-                nearest tss_loc creates an image and saves it to image_filename.
-                The window argument specifies the size of the moving window
-                used in the calculation of the graph.
 
             closest_only (Optional, default=False)
                 keep the closest annotation only, by default annotate() will collect all
@@ -1816,8 +1863,6 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
 
                     newl.append(new_entry)
 
-                    if image_filename: # Although result can be biased?
-                        dist_hist.append(new_entry["dist_to_tss"])
                 else:
                     for annotation in anns:
                         # I want to merge the two lists in a new dict;
@@ -1831,9 +1876,6 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
 
                         newl.append(new_entry)
 
-                        if image_filename:
-                            dist_hist.append(new_entry["dist_to_tss"])
-
         if not newl:
             config.log.warning("Nothing nearby to annotate for list '%s'" % genelist.name)
             return None
@@ -1845,7 +1887,9 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         config.log.info("Annotated %s, found: %s within: %s bp" % (newgl.name, len(newgl), distance))
         return newgl
 
-    def pointify(self, key="loc"):
+    def pointify(self,
+                 key:str = "loc"
+                 ):
         """
         Convert all of the loc coordinates to a single point, centred
         around the middle of the coordinates
@@ -1876,7 +1920,9 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         config.log.info("Pointified peaklist '%s'" % self.name)
         return newl
 
-    def addEmptyKey(self, key=None, value=None):
+    def addEmptyKey(self,
+                    key:str,
+                    value):
         """
         **Purpose**
             You need to add a empty key ot the list so that it becomes compatible with some downstream function.
@@ -1908,17 +1954,18 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         **Returns**
             A new genelist with the added key.
         """
-        assert key , "You must specify a new key name"
-
         newl = self.deepcopy()
         for item in newl:
             item[key] = value
 
         newl._optimiseData()
         config.log.info("addEmptyKey: Added a new key '%s'" % key)
-        return(newl)
+        return newl
 
-    def expand(self, key="loc", base_pairs=None, side="both"):
+    def expand(self,
+               key:str = "loc",
+               base_pairs:int = None,
+               side:str = "both"):
         """
         Add base_pairs to the left and right of the location specified in 'key'
 
@@ -1967,7 +2014,8 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         config.log.info("Expanded '%s' in genelist '%s' by %s base pairs" % (key, self.name, base_pairs))
         return newl
 
-    def pointLeft(self, key="loc"):
+    def pointLeft(self,
+                  key:str = "loc"):
         """
         pointify the location so that it is set to the left-most base pair.
 
@@ -1994,7 +2042,8 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         config.log.info("pointLeft genelist %s" % (self.name))
         return newl
 
-    def pointRight(self, key="loc"):
+    def pointRight(self,
+                   key:str = "loc"):
         """
         pointify the location so that it is set to the left-most base pair.
 
@@ -2020,8 +2069,13 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         config.log.info("pointRight genelist %s" % (self.name))
         return newl
 
-    def collide(self, compare_mode="Collide", loc_key="loc", delta=200, title=None, bins=20,
-        add_tags=False, image_filename=None, keep_rank=False, genelist=None, **kargs):
+    def collide(self,
+                genelist=None,
+                compare_mode:str ="Collide",
+                loc_key:str = "loc",
+                delta:int = 200,
+                keep_rank:bool = False,
+                **kargs):
         """
         **Purpose**
 
@@ -2051,15 +2105,6 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
                 "notinleft" = Only keep items in the right list if the are 'NOT in the left list'
                 "notinright" = Only keep items in the left list if they are 'NOT in the right list'
 
-            image_filename (Optional)
-                save a dotplot of the ranks of the colliding peaks. ({filename}_dots.png)
-                and save a venn diagram of the overlap. ({filename}_venn.png)
-                and a frequency histogram showing the collision distance ({filename}_distance.png)
-
-            bins (Optional, default=20)
-                Sets the number of bins in the frequency histogram showing the collision
-                distances.
-
             merge (Optional, Default: False)
                 merge the keys of the two lists keys together. This is useful for
                 heterogenous lists. For homogenous lists, don't set this
@@ -2075,12 +2120,7 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
                 if set to true then I will add a new key "ranks" that contains two ranks, the
                 ranks of the peak in the (old, new) lists.
 
-            add_tags (Optional, default=False)
-                If I find a key with the name specified in 'add_tags' I will add the numbers together,
-                If set to False then I will take the tag score from self.
-
         **Result**
-
             returns a new genelist derived from the intersect of the keys in
             the original list and the new gene list
             the resulting "loc" key will be a single base pair mid-way
@@ -2088,14 +2128,20 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         """
         assert genelist, "You must specify a genelist"
 
-        newl = self._unified_collide_overlap(compare_mode, loc_key, delta, title, bins, add_tags, image_filename, keep_rank, genelist=genelist, **kargs)
+        newl = self._unified_collide_overlap(compare_mode,
+                                             loc_key,
+                                             delta,
+                                             keep_rank,
+                                             genelist=genelist,
+                                             preserve_original_locs=False, # Not supported;
+                                             **kargs)
 
         len_res = 0 # because newl can be None.
         if newl:
             len_res = len(newl)
 
         if not config.SILENT:
-            if "logic" in kargs and kargs["logic"]:
+            if kargs.get("logic"):
                 config.log.info( "{0} ({1}) two lists using '{2}', found {3} non-overlapping sites".format(compare_mode, kargs["logic"], loc_key, len_res))
             else:
                 try:
@@ -2103,21 +2149,18 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
                     perc = (len_res/ float(len(self)+len(genelist)-len_res) ) # This is actually the Jaccard index
                 except ZeroDivisionError: # This can occur if you collide two identical lists
                     perc = 1.0
-                config.log.info("{0}: found {1} (Jaccard={2:.3f}) overlaps in [{3} & {4}] with '{5}' key".format(compare_mode.lower(), len_res, perc, self.name, genelist.name, loc_key))
+                config.log.info(f"{compare_mode.lower()}: found {len_res} (Jaccard={perc:.3f}) overlaps in [{self.name} & {genelist.name}] with '{loc_key}' key")
 
         return newl
 
     def overlap(self,
-        compare_mode="Overlap",
-        loc_key="loc",
-        delta:int=200,
-        title=None,
-        bins:int=20,
-        add_tags:bool=False,
-        image_filename=None,
-        keep_rank:bool=False,
-        merge_keys:bool=False,
-        **kargs):
+                compare_mode:str = "Overlap",
+                loc_key:str = "loc",
+                delta:int = 0,
+                keep_rank:bool = False,
+                merge_keys:bool = False,
+                preserve_original_locs:bool = False,
+                **kargs):
         """
         **Purpose**
 
@@ -2138,8 +2181,8 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
                 will use whatever key is built by the bucket system. In almost all cases this
                 will be tss_loc first, followed by loc
 
-            delta (Optional, Default: 200)
-                the collision fuzzy window +- around the left and right
+            delta (Optional, Default: 0)
+                the collision window +- around the left and right
                 points of the loc_key tag
 
             logic (Optional, Default: "and")
@@ -2149,29 +2192,18 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
                 "notinleft" = Only keep items in the right list if the are 'NOT in the left list'
                 "notinright" = Only keep items in the left list if they are 'NOT in the right list'
 
-            image_filename (Optional)
-                save a dot-plot map of the colliding lists.
-
-            bins (Optional, default=20)
-                Sets the number of bins in the frequency histogram showing the collision
-                distances.
-
             merge_keys (Optional, Default=False)
                 merge the two lists keys together. This is useful for
                 heterogenouse lists. For homogenous lists, don't set this
                 or set it to False and collide() will keep the resulting list
                 homogenous too.
 
-            title (Optional, default = None)
-                title for the image figures.
-
             keep_rank (Optional, default=False)
                 if set to true then I will add a new key "ranks" that contains two ranks, the
                 ranks of the peak in the (old, new) lists.
 
-            add_tags (Optional, default=False)
-                If I find a key with the name specified in 'add_tags' I will add the numbers together,
-                If set to False then I will take the tag score from self.
+            preserve_original_locs (Optional, default=False)
+                Save the original loc key in a new key called 'original_loc'
 
         **Result**
 
@@ -2180,15 +2212,13 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
             the resulting "loc" key will be the left and right most extreme points
             of the two overlapping coordinates.
         """
-        newl = self._unified_collide_overlap(compare_mode,
-            loc_key,
-            delta,
-            title,
-            bins,
-            add_tags,
-            image_filename,
-            keep_rank,
-            merge_keys,
+        newl = self._unified_collide_overlap(
+            compare_mode,
+            loc_key=loc_key,
+            delta=delta,
+            keep_rank=keep_rank,
+            merge_keys=merge_keys,
+            preserve_original_locs=preserve_original_locs,
             **kargs)
 
         len_res = 0 # because newl can be None.
@@ -2196,24 +2226,21 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
             len_res = len(newl)
 
         if not config.SILENT:
-            if "logic" in kargs and kargs["logic"]:
-                config.log.info( "%s (%s) two lists using '%s', found: %s non-overlapping sites" % (compare_mode, kargs["logic"], loc_key, len_res))
+            if kargs.get("logic"):
+                config.log.info("%s (%s) two lists using '%s', found: %s non-overlapping sites" % (compare_mode, kargs["logic"], loc_key, len_res))
             else:
                 config.log.info("%s two lists using '%s' key, found: %s overlaps" % (compare_mode, loc_key, len_res))
 
         return newl
 
     def _unified_collide_overlap(self,
-        compare_mode=None,
-        loc_key="loc",
-        delta=200,
-        title=None,
-        bins=20,
-        add_tags=False,
-        image_filename=None,
-        keep_rank=False,
-        merge_keys:bool=False,
-        **kargs):
+                                 compare_mode=None,
+                                 loc_key: str = "loc",
+                                 delta:int = 200,
+                                 keep_rank:bool = False,
+                                 merge_keys:bool = False,
+                                 preserve_original_locs:bool = False,
+                                 **kargs):
         """
         A new unified overlap() collide() code.
 
@@ -2221,12 +2248,6 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         """
         assert compare_mode, "compare_mode cannot be False"
         assert compare_mode in ('Collide', 'Overlap'), f'{compare_mode} must be one of Collide or Overlap'
-
-        if image_filename:
-            config.log.warning("_unified_collide_overlap: use of image_filename to draw a Venn is not recommended. The values in the Venn")
-            config.log.warning("                   may not match the actual overlap values (due to multiple overlaps for a single location)")
-            if "logic" in kargs and kargs["logic"] != "and":
-                config.log.warning("_unified_collide_overlap: The output to the Venn (image_filename) when logic != 'and' is not correct")
 
         __add_tag_keys_warning = False
         __add_tag_keys_float_warning = False
@@ -2251,13 +2272,6 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         newl = gene_list.shallowcopy()
         newl.linearData = []
 
-        if image_filename:
-            result_array = [0 for x in range(max(len(gene_list), len(self)))]
-            x_data = []
-            y_data = []
-            scatter_data = {"found": [], "not_found": []}
-            dist_array = []
-
         # get a progress bar
         p = progressbar(len(self))
 
@@ -2266,6 +2280,7 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
                 locA = item[loc_key]
                 if compare_mode == "Collide":
                     locA = locA.pointify().expand(delta)
+
                 elif compare_mode == "Overlap" and delta != 0:
                     locA = locA.expand(delta)
 
@@ -2309,6 +2324,8 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
                             a = utils.qdeepcopy(other)
 
                         a["dist"] = locA.qdistance(locB) # add a new key.
+                        if preserve_original_locs:
+                            a['original_loc'] = copy.deepcopy(a['loc'])
 
                         # Take the mid-point between the two location centres.
                         a["loc"] = location(chr=locA["chr"], left=int((locA["left"] + locB["left"])/2), right=int((locA["right"] + locB["right"])/2))
@@ -2317,40 +2334,8 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
                         if keep_rank:
                             a["ranks"] = (indexA, indexB)
 
-                        if add_tags and add_tags in other and add_tags in item:
-                            try:
-                                a[add_tags] = float(item[add_tags]) + float(other[add_tags])
-                            except TypeError:
-
-                                if not __add_tag_keys_float_warning:
-                                    config.log.warning("add_tag key float addition failed")
-                                    __add_tag_keys_float_warning = True
-                                try:
-                                    a[add_tags] = int(item[add_tags]) + int(other[add_tags])
-                                except TypeError as ValueError:
-
-                                    if not __add_tag_keys_int_warning:
-                                        __add_tag_keys_int_warning = True
-                                        config.log.warning("add_tag key int addition failed")
-
-                                    a[add_tags] = item[add_tags]
-                                    if not __add_tag_keys_warning:
-                                        config.log.warning("add_tag key could not be added together")
-                                        __add_tag_keys_warning = True
-
                         newl.linearData.append(a)
 
-                        if image_filename: # collect the data for the images.
-                            scatter_data["found"].append((indexA, indexB))
-                            result_array[indexA] += 1
-                            result_array[indexB] += 1
-                            x_data.append(indexA)
-                            y_data.append(indexB)
-                            dist_array.append(a["dist"])
-
-                    # only gets here if not found.
-                    if image_filename: # indexB are not labelled as not Found. Bug or feature?
-                        scatter_data["not_found"] = indexA
             p.update(indexA)
 
         # if logic = "not", I want the opposite of all the items found
@@ -2370,36 +2355,19 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
                         a["loc"] = a["loc"].pointify() # pointify result
                         newl.linearData.append(a)
 
-        if image_filename and scatter_data["found"]:
-            filename_root = image_filename
-
-            if not title:
-                title = filename_root
-
-            x_array, y_array = list(zip(*scatter_data["found"])) # neat trick to unzip list
-
-            # I need to add indexB not founds...
-
-            self.draw.nice_scatter(x=x_array, y=y_array, filename="%s_dot.png" % image_filename,
-                do_best_fit_line=True, print_correlation="pearsonr2",
-                xlabel=self.name, ylabel=gene_list.name)
-
-            labels = {"left": self.name, "right": gene_list.name, "title": title}
-
-            # and modify the output and draw the venn
-            self.draw._vennDiagram2(len(self)-len(newl), len(gene_list)-len(newl), len(newl),
-                filename="%s_venn.png" % filename_root, proportional=False, labels=labels)
-
-            #self.draw._qhist(data=dist_array, filename="%s_distance.png" % filename_root, bins=bins, title=title)
-
         if len(newl) == 0:
             return None
 
         newl._optimiseData()
         return newl
 
-    def removeDuplicatesByLoc(self, mode, key="loc", delta=200, use_strand=False,
-        delete_any_matches=False):
+    def removeDuplicatesByLoc(self,
+                              mode,
+                              key:str = "loc",
+                              delta:int = 200,
+                              use_strand:bool = False,
+                              delete_any_matches:bool = False
+                              ):
         """
         **Purpose**
             Remove duplicates in the list based on a location tag.
@@ -2447,8 +2415,8 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
                 By default, if there is a collision/overlap between two intervals then the
                 first one that the algorithm comes across is kept, and all subsequent ones are deleted
 
-                If this is set to True then anytime there is a match, the both the original and the matching
-                interval are deleted. i.e. If there is a match then 0 matches will be retunred.
+                If this is set to True then anytime there is a match, then both the original and the matching
+                interval are deleted. i.e. If there is a match then 0 matches will be returned.
 
         **Returns**
             A new genelist containing only unique sites
@@ -2507,10 +2475,11 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
 
             ov = self.shallowcopy()
             ov.load_list(newl)
+
         elif mode == 'overlap':
             # get the maximum peak size for a decent estimate of delta:
             delta = max(len(i['loc']) for i in self.linearData)
-            config.log.info('removeDuplicatesByLoc: delta used for bucket searching {0}'.format(delta))
+            config.log.info(f'removeDuplicatesByLoc: delta used for bucket searching {delta}')
 
             if delta > 2000:
                 config.log.warning("removeDuplicatesByLoc: The maximum location size is >2000 bp, performance may be poor for removeDuplicatesByLoc()")
@@ -2557,10 +2526,12 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
             ov = self.shallowcopy()
             ov.load_list(newl)
 
-        config.log.info("Removed {0} duplicates, {1} remain".format((len(self) - len(ov)), len(ov)))
+        config.log.info(f"Removed {len(self) - len(ov)} duplicates, {len(ov)} remain")
         return ov
 
-    def removeDuplicates(self, key=None):
+    def removeDuplicates(self,
+                         key:str
+                         ):
         """
         **Purpose**
             remove the duplicates in the list and returns a new list;
@@ -2602,7 +2573,7 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
 
         if isinstance(key, list):
             for k in key:
-                assert k in list(self.keys()), "the key '{}' was not found in this genelist".format(key)
+                assert k in list(self.keys()), f"the key '{key}' was not found in this genelist"
 
             # Multiple keys path:
             # make a key, index dict:
@@ -2623,7 +2594,7 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
             newl.linearData = new_data_to_load
             newl._optimiseData()
 
-            config.log.info("removeDuplicates: {} duplicates, list now {} items long".format(len(self)-len(newl), len(newl)))
+            config.log.info(f"removeDuplicates: {len(self)-len(newl)} duplicates, list now {len(newl)} items long")
             return newl
 
         else:
@@ -2640,7 +2611,7 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
 
             newl._optimiseData()
 
-            config.log.info("removeDuplicates: {} duplicates, list now {} items long".format(len(self) - len(newl), len(newl)))
+            config.log.info(f"removeDuplicates: {len(self) - len(newl)} duplicates, list now {len(newl)} items long")
             return newl
 
     def removeExactDuplicates(self):
@@ -2672,7 +2643,9 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         config.log.info("removeExactDuplicates: %s exact duplicates" % (len(self) - len(newl)))
         return newl
 
-    def removeEmptyDataByKey(self, key=None):
+    def removeEmptyDataByKey(self,
+                             key:str
+                             ):
         """
         **Purpose**
             remove any entry that has empty data within 'key'
@@ -2729,7 +2702,11 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         config.log.info("Removed empty data in %s key: %s entries" % (key, len(self) - len(newl)))
         return newl
 
-    def act(self, operation, key1, key2, result_key=None):
+    def act(self,
+            operation,
+            key1,
+            key2,
+            result_key:str = None):
         """
         **Purpose**
             perfrom some sort of action (or operation) on two keys
@@ -2795,9 +2772,11 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
             elif operation == "cat":
                 item[result_key] = "%s%s" % (item[key1], item[key2])
 
-        return None
 
-    def load_list(self, list_to_load, name=False):
+    def load_list(self,
+                  list_to_load:Iterable,
+                  name=False
+                  ):
         """
         **Purpose**
             You've generated your own [{ ... }, { ...}] like list
@@ -2819,22 +2798,10 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         **Returns**
             self
         """
-        try:
-            list_to_load[0]
-            i = list_to_load.__iter__()
-        except TypeError:
-            raise AssertionError("Type Error, the list appears not to be actually a list")
+        assert isinstance(list_to_load, Iterable), "Type Error, the list is not an iterable"
+        assert isinstance(list_to_load[0], dict), "Type Error, the list of items appears not to contain a dictionary item"
 
-        try:
-            item = list_to_load[0]
-            i = [item[k] for k in item]
-        except Exception:
-            raise AssertionError("Type Error, the list of items appears not to contain a dictionary item")
-
-        #try:
         self.linearData = utils.qdeepcopy(list_to_load)
-        #except Exception:
-        #    self.linearData = copy.deepcopy(list_to_load)
 
         if name: # Overwrite name if set
             self.name = name
@@ -2859,7 +2826,9 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         """
         return self.linearData
 
-    def unfold(self, key=None):
+    def unfold(self,
+               key: str,
+               ):
         """
         **Purpose**
             This method 'unfolds' the list based on a key that also contains
@@ -2899,7 +2868,9 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         newl._optimiseData()
         return newl
 
-    def sample(self, number_to_get=None, seed=None):
+    def sample(self,
+               number_to_get: int = None,
+               seed: int = None):
         """
         **Purpose**
             Sample n random samples from this genelist
@@ -2934,7 +2905,8 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
 
         return newgl
 
-    def find(self, value):
+    def find(self,
+             value):
         """
         **Purpose**
             find value in any key in the genelist.
@@ -2956,7 +2928,12 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
 
         return False
 
-    def renameKey(self, old_key_name, new_key_name, keep_old_key=False, replace_existing_key=False):
+    def renameKey(self,
+                  old_key_name: str,
+                  new_key_name: str,
+                  keep_old_key: bool = False,
+                  replace_existing_key: bool = False
+                  ):
         """
         **Purpose**
             rename a key with a new name
@@ -3013,7 +2990,11 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         config.log.info("Renamed key '%s' to '%s'" % (old_key_name, new_key_name))
         return newgl
 
-    def repairKey(self, key_to_repair, fill_in_key, **kargs):
+    def repairKey(self,
+                  key_to_repair,
+                  fill_in_key,
+                  **kargs
+                  ):
         '''
         **Purpose**
             genelists will tolerate 'holes' (missing key:values) in individual entries.
@@ -3023,6 +3004,8 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
             glbase is quite happy with this, but it may cause problems downstream if you try to grab a single key from a genelist
 
             This method will fill in the holes in 'key_to_repair' by dragging data from 'fill_in key'
+
+        TODO: Support expression objects
         '''
         assert key_to_repair in list(self.keys()), 'key_to_repair: "%s" not found' % key_to_repair
         assert fill_in_key in list(self.keys()), 'fill_in_key: "%s" not found' % fill_in_key
@@ -3038,8 +3021,33 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         config.log.info('repairKey: Repaired %s keys' % replaced)
         return newl
 
+    def add_iterable_key(self,
+                         key_name:str,
+                         fmt = 'ID_{}',
+                         ):
+        '''
+        **Purpose**
+            Add in a key in the form '{label}0' ... {{label}n' for each item in the list.
+            Adds a unique ID for each item in case you need to track what happens to a specific item;
 
-    def splitKeyValue(self, key, key_sep=" ", val_sep=":"):
+        **Arguments**
+            key_name: the key name
+            fmt: the format of the key for string .format(). Should be something like 'ID_{}'
+
+        '''
+        newl = self.deepcopy()
+        for idx, item in enumerate(newl):
+            item[key_name] = fmt.format(idx)
+        newl._optimiseData()
+
+        config.log.info(f'add_iterable_key: Added {idx:,} labels to {key_name}')
+        return newl
+
+
+    def splitKeyValue(self,
+                      key,
+                      key_sep=" ",
+                      val_sep=":"):
         """
         **Purpose**
             split() the values of key into key:value pairs and add them back into the genelist
@@ -3103,7 +3111,12 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         config.log.info("splitKeyValue: split '%s' into ~'%s'%s'%s' key value pairs" % (key, len(k), val_sep, len(v)))
         return newl
 
-    def joinKey(self, new_key_name, formatter, keyA, keyB, keep_originals=False):
+    def joinKey(self,
+                new_key_name,
+                formatter,
+                keyA,
+                keyB,
+                keep_originals: bool = False):
         """
         **Purpose**
             Perform a string formatting operation on two keys to jon them together.
@@ -3145,7 +3158,11 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         newl._optimiseData()
         return newl
 
-    def pie(self, key=None, filename=None, font_size=12, **kargs):
+    def pie(self,
+            key=None,
+            filename: str = None,
+            font_size: int =12,
+            **kargs):
         """
         **Purpose**
             Draw a pie chart based on the values found in 'key'.
@@ -3198,11 +3215,10 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         match_key:str = None,
         expression=None,
         random_backgrounds:int = 10,
-        spline_interpolate:bool = False,
         imshow:bool = False,
-        step_style=False,
         window=None,
         bracket=None,
+            spline_interpolate:str | None = None,
         **kargs):
         """
         Draw a peaklist and compare against an array.
@@ -3243,13 +3259,6 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
                 background or some other metric to give a more analogue-like
                 score. You can specify the score to use using this argument
 
-            spline_interpolate (Optional, default=False)
-                spline_interpolate the line graph, valid interpolations are:
-
-                 'slinear', 'quadratic', 'cubic'
-
-                 This will override the default moving average window if set.
-
             draw_frames (Optional, default=False)
                 draw a frame around each of the elements in the figure.
 
@@ -3272,11 +3281,12 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         assert match_key, "'match_key' is required"
         assert match_key in list(self.linearData[0].keys()), f"match_key '{match_key}' not found in this list"
         assert match_key in list(expression.linearData[0].keys()), f"match_key '{match_key}' not found in expression object"
+
         if spline_interpolate:
             assert spline_interpolate in ('slinear', 'quadratic', 'cubic' ), f"'{spline_interpolate}' spline_interpolate method not found"
 
         tag_key = None
-        if "tag_key" in kargs and kargs["tag_key"]:
+        if kargs.get("tag_key"):
             tag_key = kargs["tag_key"]
 
         # get arrange and sort the data.
@@ -3301,7 +3311,7 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
                     newi.update({"conditions": item["conditions"]})
                     newf.append(newi)
 
-                    if "tag_key" in kargs and kargs["tag_key"]:
+                    if kargs.get("tag_key"):
                         bin[index] += i[kargs["tag_key"]]
                     else:
                         bin[index] = 1
@@ -3314,12 +3324,7 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         if not window: # get 10% of the list
             window = int(len(bin) * 0.1) # bin is the same length as the data
 
-        if spline_interpolate:
-            f = scipy.interpolate.interp1d(list(range(len(bin))), bin, kind=spline_interpolate)
-            xnew = numpy.linspace(0, 40, 40) # A space to interpolate into
-            peak_data = list(f(xnew)) # dump out the falues from formula
-        else:
-            peak_data = utils.moving_average(bin, window)
+        peak_data = utils.moving_average(bin, window)
 
         newgl.load_list(newl)
 
@@ -3368,7 +3373,12 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         config.log.info(f"fAA: Saved '{actual_filename}'")
         return newgl
 
-    def islocinlist(self, loc, key="loc", mode="collide", delta=200):
+    def islocinlist(self,
+                    loc,
+                    key="loc",
+                    mode="collide",
+                    delta: int = 200
+                    ):
         """
         **Purpose**
             check if the specified loc is in this peaklist.
@@ -3534,7 +3544,6 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
 
         for i, glist in enumerate([self] + random_lists):
             ann = genome.annotate(genelist=glist, distance=int(0.2e6), closest_only=True)
-            #
             tback = {(-200, -100): 0, (-100, -50): 0, (-50, -10): 0, (-10, 0): 0,
                 (0, 10): 0, (10, 50): 0, (50, 100): 0, (100, 200): 0}
 
@@ -3793,7 +3802,7 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
             if random_lists:
                 ax.bar(x_bar + width, rand, width, color="grey", yerr=err, ec='none', ecolor="black", label="Background")
             else:
-                rand = None # spoof entries for the return()
+                rand = None # spoof entries for the return
                 err = None
 
             ax.set_xticklabels(labels)
@@ -3877,7 +3886,7 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         if kde:
             values = utils.kde(values, range=range, covariance=covariance, bins=100)
 
-        ax.hist(values, bins=200, range=range, normed=True, histtype='step', label=k)
+        ax.hist(values, bins=200, range=range, normed=True, histtype='step')
 
         ax.legend(ncol=1)
 
@@ -3944,7 +3953,6 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         actual_filename = self.draw.savefigure(fig, filename)
         config.log.info("bar_chart: Saved '%s'" % actual_filename)
 
-        return None
 
     def frequency_bar_chart(self, filename=None, random_backgrounds=None, key=None, percents=True,
         horizontal=False, **kargs):
@@ -4177,81 +4185,14 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
         config.log.info("remove: removed %s items" % removed)
         return newl
 
-    def cumulative_annotation_plot(self, filename, peaklists, randoms=None, annotation_range=(100, 50000, 500), **kargs):
-        """
-        **Purpose**
-            Plot the cumulative number of your set of genes with a peak nearby.
-
-            This list should be a list of genes, with a valid "tss_loc" key.
-
-        **Arguments**
-            filename (Required)
-                The filename to save to.
-
-            peaklist (Required)
-                a list of genelists containing lists of peaks.
-
-            randoms (Optional, default=None)
-                A list of randoms for comparison.
-
-            annotation_range (Optional, default=(100, 50000, 500))
-                The genomic range to annotate over.
-
-        **Returns**
-            A file saved in filename.
-        """
-        assert filename, "cumulative_annotation_plot: You must provide a filename"
-
-        xs = list(range(100, 50000, 500))
-        result = []
-        annotated_genes = self.annotate(genelist=peaklists, distance=annotation_range[1]).removeDuplicates("enst")
-
-        p = progressbar(len(xs))
-        for n, d in enumerate(xs):
-            this_amount = 0
-            for gene in annotated_genes:
-                #print gene["dist_to_tss"], abs(gene["dist_to_tss"]) < d
-                if abs(gene["dist_to_tss"]) < d:
-                    this_amount += 1
-            result.append((this_amount/float(len(self))) * 100.0) # get within 100%
-
-            if randoms:
-                for r in random_stat1:
-                    r_ann = enst.annotate(genelist=r, distance=d)
-                    if r_ann: # can sometimes be zero.
-                        mapped = r_ann.map(genelist=wtko, key="ensg")
-                        if mapped:
-                            mapped = mapped.removeDuplicates("ensg") # ... bad map key
-
-                    if not r.name in rands_st1:
-                        rands_st1[r.name] = []
-                    if r_ann and mapped:
-                        rands_st1[r.name].append(len(mapped)/len(wtko) * 100.0)
-                    else:
-                        rands_st1[r.name].append(0.0)
-            p.update(n)
-
-        fig = self.draw.getfigure(**kargs)
-
-        ax = fig.add_subplot(111)
-        ax.plot(xs, result, color="red")
-        if randoms:
-            for k in randoms:
-                ax.plot(xs, rands_st3[k], color="grey", alpha=0.5)
-        ax.set_title(self.name)
-        ax.legend(loc=2)
-
-        self.draw.savefigure(fig, filename, **kargs)
-        return None
-
     def volcanoplot(self,
         filename:str,
         q_val_key:str,
         fc_val_key:str,
-        log_q_values = False,
-        q_threshold = 2, # In log10
-        log_fc_values = False,
-        fc_threshold = 1, # In log2;
+        log_q_values:bool = False,
+        q_threshold:float = 2.0, # In log10
+        log_fc_values:bool = False,
+        fc_threshold:float = 1.0, # In log2;
         highlights = None,
         highlight_key = None,
         highlight_override:bool = False,
@@ -4292,7 +4233,7 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
             highlights (Optional)
                 A list of items to draw a label over on the plot
 
-            highlights_key (Optional, required if highlights is True, or one of the only_* is True)
+            highlight_key (Optional, required if highlights is True, or one of the only_* is True)
                 Key to match highlights in
 
             highlight_override (Optional, default=False)
@@ -4395,9 +4336,10 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
             rest = []
             # we only use up and rest;
             for item, fc, q in zip(self.linearData, fcs, qs):
+                if only_genes and ':' in item[highlight_key]:
+                    continue
 
                 if item[highlight_key] in highlights:
-                    print(item)
                     up.append((fc, q))
                 else:
                     rest.append((fc, q))
@@ -4442,12 +4384,12 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
 
         ylim_pad = (cylims[1] - cylims[0]) * 0.05
 
-        if dn: ax.text(cxlims[0], cylims[1]+ylim_pad, 'Down: {}'.format(len(dn[0])), fontsize=6, ha='left')
-        if up: ax.text(cxlims[1], cylims[1]+ylim_pad, 'Up: {}'.format(len(up[0])), fontsize=6, ha='right')
+        if dn: ax.text(cxlims[0], cylims[1]+ylim_pad, f'Down: {len(dn[0])}', fontsize=6, ha='left')
+        if up: ax.text(cxlims[1], cylims[1]+ylim_pad, f'Up: {len(up[0])}', fontsize=6, ha='right')
 
         real_filename = self.draw.savefigure(fig, filename)
 
-        config.log.info('volcanoplot: Saved {}'.format(real_filename))
+        config.log.info(f'volcanoplot: Saved {real_filename}')
         return upgl, dngl, real_filename
 
     def plotMA(self,
@@ -4653,12 +4595,13 @@ class Genelist(_base_genelist): # gets a special uppercase for some dodgy code i
 
         ylim_pad = (cylims[1] - cylims[0]) * 0.05
 
-        if dn: ax.text(cxlims[0], cylims[1]+ylim_pad, 'Down: {}'.format(len(dn[0])), fontsize=6, ha='left')
-        if up: ax.text(cxlims[1], cylims[1]+ylim_pad, 'Up: {}'.format(len(up[0])), fontsize=6, ha='right')
+        if dn: ax.text(cxlims[0], cylims[1]+ylim_pad, f'Down: {len(dn[0])}', fontsize=6, ha='left')
+        if up: ax.text(cxlims[1], cylims[1]+ylim_pad, f'Up: {len(up[0])}', fontsize=6, ha='right')
 
         real_filename = self.draw.savefigure(fig, filename)
 
-        config.log.info('plotMA: Saved {}'.format(real_filename))
+        config.log.info(f'plotMA: Saved {real_filename}')
         return upgl, dngl, real_filename
 
+# TODO: Remove this: Move to Uppercase class names
 genelist = Genelist # Hack alert! Basically used only in map() for some dodgy old code I do not want to refactor.

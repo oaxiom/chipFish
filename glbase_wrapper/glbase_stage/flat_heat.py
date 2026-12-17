@@ -5,26 +5,20 @@ flat_heat, part of chipFish, and glbase3
 
 x-axis is the genome, y-axis is the read size. Useful for V plots for ATAC-seq, etc.
 
-
 """
 
-import pickle, sys, os, math, zlib
-from operator import itemgetter
+import sys
 
 from .location import location
 
 from .draw import draw
 from .progress import progressbar
-from .genelist import Genelist
-from .flat_track import flat_track, positive_strand_labels, negative_strand_labels
+from .flat_track import negative_strand_labels
 from . import config
-from . import utils
 
 import numpy
-import matplotlib.pyplot as plot
 import matplotlib.cm as cm
 from mpl_toolkits.axes_grid1.inset_locator import inset_axes
-import scipy.interpolate as scipyinterp
 
 if config.H5PY_AVAIL:
     import h5py
@@ -71,7 +65,7 @@ class flat_heat:
             self.ybins = ybins
             self.hdf5_handle = h5py.File(filename, 'w')  # This should be x to stop overwriting an exisiting file
 
-            # h5py hierarchy (Made at load_time)
+            # h5py hierarchy (Make at load_time)
             # Things stored:
             self.hdf5_handle.attrs['name'] = name
             self.hdf5_handle.attrs['bin_format'] = 'float'
@@ -145,7 +139,7 @@ class flat_heat:
         return self.hdf5_handle.attrs[index]
 
     def add_chromosome_array(self, chromosome=None, arr=None):
-        '''
+        """
         **Purpose**
             Support for loading of complete chromosome arrays.
 
@@ -158,7 +152,7 @@ class flat_heat:
             arr (Required)
                 a Python list of scores for the entire chromosome. Should start at position 0,
                 and extend for the complete chromosomes.
-        '''
+        """
         assert chromosome, 'You must specify a chromosome'
         assert isinstance(arr, numpy.ndarray), 'arr is not a numpy array'
 
@@ -258,14 +252,14 @@ class flat_heat:
 
     def pileup_heatmap(self,
         genelist=None,
-        filename=None,
-        window_size:int=None,
-        average=True,
-        respect_strand=True,
-        norm_by_read_count=True,
+        filename:str = None,
+        window_size:int = None,
+        average:bool = True,
+        respect_strand:bool = True,
+        norm_by_read_count:bool = True,
         colour_map = cm.BrBG,
-        fast:bool = False,
         bracket = None,
+        log:int | None = None,
         **kargs):
         """
         **Purpose**
@@ -356,7 +350,7 @@ class flat_heat:
                     __already_warned.append(i['loc'].chrom)
                 continue
 
-            left = i['loc'].left // 10 # I only use pointified.
+            left = ((i['loc'].left + i['loc'].right) >> 1 ) // 10 # I only use pointified. 10 is the magic number
             rite = left + half_loc
             left -= half_loc
 
@@ -364,8 +358,8 @@ class flat_heat:
             a = self.mats[f"chr{i['loc'].chrom}"][left:rite, 0:self.ybins]
 
             if respect_strand:
-                # positive strand is always correct, so I leave as is.
-                # For the reverse strand all I have to do is flip the array.
+                # positive strand is correct, so I leave as is.
+                # For the reverse strand I flip the array.
                 if i["strand"] in negative_strand_labels:
                     a = numpy.flip(a, axis=0)# flip x-axis
 
@@ -387,8 +381,24 @@ class flat_heat:
         if average:
             hist /= len(gl)
 
+        cb_label = 'Density'
+
         if norm_by_read_count:
             hist /= read_count
+            cb_label = 'Normalised density'
+
+        if log:
+            pad = hist.max() / 1000 # dynamic range
+            config.log.info(f'min={hist.min():.2e}, max={hist.max():.2e}, pad={pad:.2e}')
+            if log == 2:
+                hist = numpy.log2(hist + pad)
+                cb_label = f'log2({cb_label})'
+            elif log == 10:
+                hist = numpy.log10(hist+ pad)
+                cb_label = f'log10({cb_label})'
+            else:
+                hist = numpy.log(hist + pad)
+                cb_label = f'ln({cb_label})'
 
         if bracket: # done here so clustering is performed on bracketed data
             vmin = bracket[0]
@@ -426,7 +436,7 @@ class flat_heat:
             borderpad=0,
         )
         cb = fig.colorbar(hm, orientation="vertical" ,cax=axins)
-        cb.set_label('Normalised density', fontsize=6)
+        cb.set_label(cb_label, fontsize=6)
         cb.ax.tick_params(labelsize=6)
 
         ax.set_xlabel("Base pairs around centre (kbp)", fontsize = 6)

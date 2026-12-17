@@ -34,6 +34,7 @@ MATPLOTLIB_AVAIL = False # required
 NUMPY_AVAIL = False # required
 SCIPY_AVAIL = False # required
 SKLEARN_AVAIL = False # required
+
 H5PY_AVAIL = False # Optional
 NETWORKX_AVAIL = False # optional
 PYDOT_AVAIL = False # optional
@@ -51,7 +52,7 @@ PRINT_LAST_ITEM = True
 bucket_size = 10000 # in bp - tested, seems a reasonable choice.
 
 DEFAULT_DPI = 150 # not working?
-draw_mode = "pdf"
+draw_mode = "pdf" # TODO: Deprecate this, just use the matplotlib backend;
 draw_size = "medium"
 draw_aspect = "normal"
 valid_draw_modes = frozenset(["png", "ps", "eps", "svg", 'pdf'])
@@ -78,8 +79,8 @@ def get_interpolation_mode(filename):
     # config.draw_mode is no longer reliable, so I have to get it from the actual filename now:
     tmode = filename.split('.')[-1]
     if tmode in ("svg", 'pdf', 'eps', 'ps'):
-        return('nearest') # Yes, it really is nearest. Otherwise it will go to something like bilinear
-    return('nearest') # seems fixed in newer matplotlibs?
+        return 'nearest' # Yes, it really is nearest. Otherwise it will go to something like bilinear
+    return 'nearest' # seems fixed in newer matplotlibs?
 
 # -------------- set up the logger here.
 # You can access it using config.log()
@@ -125,4 +126,4 @@ def set_log_level(level):
     assert level in level_map, "no valid level used to set the logger, valid modes are 'info' or 'debug'"
 
     log.setLevel(level_map[level])
-    return(True)
+    return True

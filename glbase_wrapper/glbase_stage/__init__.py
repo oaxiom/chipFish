@@ -1,6 +1,6 @@
 """
 
-Initialise glbase, import all the libraries, set up the environment etc.
+Initialise glbase3, import all the libraries, set up the environment etc.
 
 Requires:
 * numpy
@@ -10,7 +10,9 @@ Requires:
 * h5py
 """
 
-import sys, os, logging
+import sys
+import os
+import logging
 from pkgutil import iter_modules
 
 available_modules = list((name for loader, name, ispkg in iter_modules()))
@@ -20,7 +22,7 @@ available_modules = list((name for loader, name, ispkg in iter_modules()))
 try:
     from . import config
     from .errors import LibraryNotFoundError
-except:
+except Exception:
     print("Error: Fatal - glbase3 is not installed correctly, cannot find my own libraries")
     print("       Is the python 'sys.path' correct?")
     sys.exit() # no raise if I can't get errors, it's surely a fatal installation problem.
@@ -96,7 +98,6 @@ else:
     pass # pass silently as umap is optional.
 
 # Work out if we are in IPython and/or jupyter and reconfigure some settings
-
 try:
     shell = get_ipython().__class__.__name__
     if shell == 'ZMQInteractiveShell':
@@ -126,6 +127,7 @@ from .glglob import glglob
 from .element import motif
 from .flat_track import flat_track
 from .flat_heat import flat_heat
+#from .flat_singlecell import flat_singlecell
 from .progress import progressbar
 from .pwm import pwm
 from .pwms import pwms
@@ -137,7 +139,6 @@ from .draw import adjust_text
 from .hic import hic, merge_hiccys
 from .massspec import massspec
 from .glgo import glgo
-from . import realtime
 from . import utils
 from . import format
 from . import cmaps
@@ -149,7 +150,7 @@ from .tools.bedgraph_to_flattrack import bedgraph_to_flat
 from .tools.bed_to_flattrack import bed_to_flat
 from .tools.bed_to_flatheat import bed_to_flatheat
 from .tools.wig_to_flattrack import wig_to_flat
-from .tools.rnaseq import rnaseqqc
+from .tools.rnaseq import rnaseqqc # TODO: deprecate
 
 def version():
     config.log.info("glbase3 - version: {} {}".format(config.version, config.DATE))
@@ -165,7 +166,7 @@ __all__ = [
     "expression",
     "genome",
     "genome_sql",
-    "flat_track", 'flat_heat',
+    "flat_track", 'flat_heat', #'flat_singlecell',
     "delayedlist",
     'massspec',
     "glglob",
@@ -175,7 +176,6 @@ __all__ = [
     "pwm", "pwms", # PWM object support
     "format",
     "glload",
-
     # Tools/
     "wigstep_to_flat", "bedgraph_to_flat", 'bed_to_flat', 'wig_to_flat', "gerp_to_flat", 'merge_flats',
     'merge_hiccys', # hic support
@@ -184,7 +184,8 @@ __all__ = [
     "rnaseqqc",
     "glgo",
     #"rigidgrid", # Unavailable
-    "realtime",
+    #"realtime", # Unavailable
+    # Various utils
     "utils",
     'adjust_text',
     "change_drawing_mode",

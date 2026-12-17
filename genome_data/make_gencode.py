@@ -6,13 +6,13 @@ Pack the GTF into a gneome_sql for chipFish
 '''
 
 
-import sys, os
+import sys, os, gzip
 from glbase3 import *
 
 # Combined GTF:
 print('GENCODE GTF... (hg38)')
 gsql = genome_sql(new=True, filename='hg38_gencode.sql')
-with open(os.path.expanduser('~/hg38/gencode/gencode.v42.annotation.gtf'), 'r') as oh:
+with gzip.open(os.path.expanduser('~/hg38/gencode/gencode.v42.annotation.gtf.gz'), 'rt') as oh:
     newgl = []
 
     done = 0

@@ -7,9 +7,6 @@ PCA analysis for glbase expression objects.
 from operator import itemgetter
 
 import numpy
-import matplotlib.pyplot as plot
-import matplotlib.patches
-import scipy.cluster.vq
 from mpl_toolkits.mplot3d import art3d
 from sklearn.decomposition import PCA
 
@@ -18,7 +15,7 @@ from .draw import draw
 from .genelist import genelist
 
 class manifold_pca:
-    def __init__(self, parent=None, rowwise=False, feature_key_name=None, whiten=False, **kargs):
+    def __init__(self, parent=None):
         """
         **Purpose**
             A custom class for PCA analysis of expression object data.
@@ -27,40 +24,22 @@ class manifold_pca:
             parent (Required)
                 The parent expression/genelist object.
 
-            feature_key_name (ORequired)
-                The key to use in the genelist to label.
-
-            whiten (Optional, default=False)
-                [From sklearn]
-                When True (False by default) the components_ vectors are divided by
-                n_samples times singular values to ensure uncorrelated outputs with
-                unit component-wise variances.
-
-                Whitening will remove some information from the
-                transformed signal (the relative variance scales of the components) but
-                can sometime improve the predictive accuracy of the downstream estimators
-                by making there data respect some hard-wired assumptions.
-
-            rowwise (Optional, default=False)
-                Perform PCA on the columns or the rows
-
         """
-        assert feature_key_name, "You must specifiy 'feature_key_name' from the original list to label the features"
-
         self.parent = parent
 
         self.matrix = self.parent.getExpressionTable().T # get a copy
 
         self.__draw = draw()
         self.cols = "black"
-        self.rowwise = rowwise
-        self.__model = None
-        self.whiten = whiten
-        self.feature_labels = parent[feature_key_name]
-        self.labels = parent.getConditionNames() # It makes more sense to get a copy incase someone does something that reorders the list in between
+        # It makes more sense to get a copy incase someone does something that reorders the list in between
         self.valid = False # Just check it's all calc'ed.
 
-    def train(self, number_of_components, **kargs):
+    def train(self,
+              number_of_components: int,
+              rowwise: bool = False,
+              feature_key_name:str = None,
+              whiten=False,
+              **kargs):
         '''
         **Purpose**
             Train the PCA on some array
@@ -80,21 +59,48 @@ class manifold_pca:
                 can sometime improve the predictive accuracy of the downstream estimators
                 by making there data respect some hard-wired assumptions.
 
+            feature_key_name (Required)
+                The key to use in the genelist to label.
+
+            whiten (Optional, default=False)
+                [From sklearn]
+                When True (False by default) the components_ vectors are divided by
+                n_samples times singular values to ensure uncorrelated outputs with
+                unit component-wise variances.
+
+                Whitening will remove some information from the
+                transformed signal (the relative variance scales of the components) but
+                can sometime improve the predictive accuracy of the downstream estimators
+                by making there data respect some hard-wired assumptions.
+
+            rowwise (Optional, default=False)
+                Perform PCA on the columns or the rows
+
         **Returns**
-            None
+            The trained pca object
 
         '''
-        if 'whiten' in kargs:
-            self.whiten = kargs['whiten']
+        assert feature_key_name, "You must specifiy 'feature_key_name' from the original list to label the features"
+
+        self.rowwise = rowwise
+        self.__model = None
+        self.whiten = whiten
+        self.feature_labels = self.parent[feature_key_name]
+        self.labels = self.parent.getConditionNames()
+
         self.__model = PCA(n_components=number_of_components, whiten=self.whiten)
         self.__transform = self.__model.fit_transform(self.matrix) # U, sample loading
         self.__components = self.__model.components_.T # V, The feature loading
+
         #self.__transform = self.__model.transform(self.matrix) # project the data into the PCA
         #self.__inverse_transform = self.__model.inverse_transform(self.matrix)
+
         self.valid = True
 
+        return self
+
     def __repr__(self):
-        return("<glbase.pca>")
+        return "<glbase.pca>"
 
     def __str__(self):
         ret = ["PCA object",
@@ -102,7 +108,7 @@ class manifold_pca:
             "    Trained   : %s" % self.valid,
             "    Whiten    : %s" % self.whiten,
             ]
-        return("\n".join(ret))
+        return "\n".join(ret)
 
     '''
     def __len__(self):
@@ -110,7 +116,7 @@ class manifold_pca:
         (Override)
         return the number of dimensions.
         """
-        return(len(self.__d))
+        return len(self.__d)
     '''
 
     def project(self, new_expn):
@@ -128,7 +134,7 @@ class manifold_pca:
         **returns**
             True if successful, and all subsequent pca methods will use the new projected data.
         """
-        raise AsserionError('Not implemented')
+        raise AssertionError('Not implemented')
 
     def explained_variance(self, filename=None, percent_variance=True, **kargs):
         """
@@ -180,13 +186,14 @@ class manifold_pca:
         **Returns**
             Returns an array for each PC and it's percent variance
         """
-        return(numpy.array(self.__model.explained_variance_ratio_) * 100.0)
+        return numpy.array(self.__model.explained_variance_ratio_) * 100.0
 
-    def scatter(self, x, y, filename=None, spot_cols='grey', spots=True, label=False, alpha=0.8, overplot=None,
-        spot_size=40, label_font_size=6, label_style='normal', cut=None, squish_scales=False,
-        only_plot_if_x_in_label=None,
-        only_label_if_x_in_label=None,
-        **kargs):
+    def scatter(self, x, y, filename=None,
+                spot_cols='grey', spots=True, label=False, alpha=0.8, overplot=None,
+                spot_size=40, label_font_size=6, label_style='normal', cut=None, squish_scales=False,
+                only_plot_if_x_in_label=None,
+                only_label_if_x_in_label=None,
+                **kargs):
         """
         **Purpose**
             plot a scatter plot of PCx against PCy.
@@ -286,14 +293,14 @@ class manifold_pca:
         )
 
     def get_transform(self):
-        '''
+        """
         **Purpose**
             Semi undocumented feature to get the transform matrix back
             Also returns the labels for the columns and rows
 
         **Returns**
             row_names, col_names, transform_matrix
-        '''
+        """
         return self.labels , list(range(1, self.__transform.shape[1]+1)), self.__transform
 
     def feature_scatter(self, x, y, filename=None, spot_cols='grey', spots=True, label=False, alpha=0.8,
@@ -523,11 +530,11 @@ class manifold_pca:
         PC -= 1 # Pad the PC so that the expected PC is returned rather than the zero-based PC.
 
         if not self.rowwise:
-            return(self.__row_loading(filename=filename, PC=PC, top=top, bot=bot, label_key=label_key, all=all,
-                position_override=position_override, selected_only=selected_only, **kargs))
+            return self.__row_loading(filename=filename, PC=PC, top=top, bot=bot, label_key=label_key, all=all,
+                position_override=position_override, selected_only=selected_only, **kargs)
         else:
-            return(self.__condition_loading(filename=filename, PC=PC, top=top, bot=bot, label_key=label_key, all=all,
-                position_override=position_override, **kargs))
+            return self.__condition_loading(filename=filename, PC=PC, top=top, bot=bot, label_key=label_key, all=all,
+                position_override=position_override, **kargs)
 
     def __row_loading(self, filename=None, PC=-1, top=50, bot=50, label_key=None, all=False,
         position_override=None, selected_only=None, **kargs):
@@ -604,7 +611,7 @@ class manifold_pca:
         newgl.load_list([{label_key: i[0], "pc_loading": i[1]} for i in zip(labs, data)]) # relist it so that top bot are used
         newexpn = newgl.map(genelist=self.parent, key=label_key, greedy=False)
         newexpn.sort("pc_loading")
-        return(newexpn)
+        return newexpn
 
     def __condition_loading(self, filename=None, PC=-1, top=50, bot=50, label_key=None, all=False, **kargs):
         """
@@ -661,4 +668,4 @@ class manifold_pca:
         newgl = genelist()
         newgl.load_list([{"name": i[0], "pc_loading": i[1]} for i in zip(labs, data)]) # relist it so that top bot are used
         newgl.sort("pc_loading")
-        return(newgl)
+        return newgl

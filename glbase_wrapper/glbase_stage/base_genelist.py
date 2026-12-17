@@ -1,8 +1,7 @@
 
-import copy, pickle, re
+import copy
 from shlex import split as shlexsplit
 
-from . import config
 from .helpers import *
 from .errors import AssertionError, UnRecognisedCSVFormatError, UnrecognisedFileFormatError, ArgumentError
 
@@ -110,15 +109,18 @@ class _base_genelist:
         newl = False
         if isinstance(index, int):
             # this should return a single dictionary.
-            return(self.linearData[index])
+            return self.linearData[index]
+
         elif isinstance(index, str):
             # returns all labels with that item.
-            return(self._findAllLabelsByKey(index))
+            return self._findAllLabelsByKey(index)
+
         elif isinstance(index, slice):
             # returns a new genelist corresponding to the slice.
             newl = self.shallowcopy()
             newl.linearData = utils.qdeepcopy(self.linearData[index]) # separate the data so it can be modified.
             newl._optimiseData()
+
         return newl # deep copy the slice.
 
     def __setitem__(self, index, *args):
@@ -135,12 +137,12 @@ class _base_genelist:
         compute a sensible hash value
         """
         try:
-            return(hash(self.name + str(self[0]) + str(self[-1]) + str(len(self)))) # hash data for comparison.
+            return hash(self.name + str(self[0]) + str(self[-1]) + str(len(self))) # hash data for comparison.
         except Exception:
             try:
                 return hash(self.name + str(self[0]) + str(self[-1])) # len() probably not available (delayedlist?).
             except Exception: # I bet the list is empty.
-                return hash(self.name)
+                return hash(self.name + [None])
 
     def __and__(self, gene_list):
         """
@@ -148,7 +150,7 @@ class _base_genelist:
         confer and like behaviour: c = a & b
         """
         if not self.__eq__(gene_list):
-            return(geneList()) # returns an empty list.
+            return geneList() # returns an empty list.
 
         newl = self.shallowcopy()
         newl.linearData = []
@@ -158,7 +160,7 @@ class _base_genelist:
                     newl.linearData.append(copy.deepcopy(item1))
 
         newl._optimiseData()
-        return(newl)
+        return newl
 
     def __or__(self, gene_list):
         """
@@ -166,9 +168,12 @@ class _base_genelist:
         confer append like behaviour: c = a | b
         OR does not keep duplicates.
         """
-        if not self.__eq__(gene_list): return(geneList())
+        if not self.__eq__(gene_list):
+            return geneList()
+
         newl = self.deepcopy()
         alist = self.linearData + gene_list.linearData
+
         # remove conserved duplicates;
         ulist = []
         newl = self.shallowcopy()
@@ -189,40 +194,18 @@ class _base_genelist:
         # check they are the same type:
         assert type(self) == type(gene_list), '"+" only works with identical types'
 
+        # Shorcut if the genelist is empty
+        if len(self.linearData) == 0:
+            newl = utils.qdeepcopy(self)
+            newl._optimiseData()
+            return newl
+
         mkeys = self._collectIdenticalKeys(gene_list)
         if not mkeys: # unable to match.
-            config.log.warning("No matching keys, the resulting list would be meaningless")
-            return False
-        newl = self.deepcopy()
-        newl.linearData.extend(copy.deepcopy(gene_list.linearData))
-        newl._optimiseData()
-        return newl
-
-    def __sub__(self, gene_list):
-        """
-        (Override)
-        confer c = a - b ability.
-        Actually xor?
-        """
-        mkeys = self._collectIdenticalKeys(gene_list)
-        if not mkeys: # unable to match.
-            config.warning("Warning: No matching keys, unable to perform subtraction")
+            config.log.error("No matching keys, the resulting list would be meaningless")
             return False
 
-        newl = self.shallowcopy()
-        newl.linearData = []
-
-        dontAdd = False
-        for item in self.linearData: # do a map here...
-            for item2 in gene_list.linearData:
-                for k in mkeys:
-                    if item[k] == item2[k]:
-                        dontAdd = True
-                    else:
-                        dontAdd = False # all mkeys must match
-            if not dontAdd:
-                newl.linearData.append(copy.deepcopy(item))
-            dontAdd = False
+        newl = utils.qdeepcopy(self)
         newl._optimiseData()
         return newl
 
@@ -238,7 +221,7 @@ class _base_genelist:
         # check the hash's first to see if they are identical.
         # This is diabled as it can be very slow.
         #if self.__hash__() == gene_list.__hash__():
-        #    return(True)
+        #    return True
 
         for key in self.linearData[0]:
             if key in gene_list.linearData[0]:
@@ -259,53 +242,6 @@ class _base_genelist:
         """
         if not self.linearData: return [] # Match python dict default
         return [key for key in self.linearData[0]] # Not exhaustive
-
-    def _guessDataType(self, value):
-        """
-        (Internal)
-
-        Take a guess at the most reasonable datatype to store value as.
-        returns the resulting data type based on a list of logical cooercions
-        (explain as I fail each cooercion).
-        Used internally in _loadCSV()
-        I expect this will get larger and larger with new datatypes, so it's here as
-        as a separate function.
-
-        Datatype coercion preference:
-        float > list > int > location > string
-        """
-
-        try: # see if the element is a float()
-            if "." in value: # if no decimal point, prefer to save as a int.
-                return float(value)
-            elif 'e' in value: # See if we can coocere from scientific notation
-                return float(value)
-            else:
-                raise ValueError
-        except ValueError:
-            try:
-                # Potential error here if it is a list of strings?
-                if '[' in value and ']' in value and ',' in value and '.' in value: # Probably a Python list of floats
-                    return [float(i) for i in value.strip(']').strip('[').split(',')]
-                elif '[' in value and ']' in value and ',' in value: # Probably a Python list of ints
-                    return [int(i) for i in value.strip(']').strip('[').split(',')]
-                else:
-                    raise ValueError
-            except ValueError:
-                try: # see if it's actually an int?
-                    return int(value)
-                except ValueError:
-                    try: # see if I can cooerce it into a location:
-                        # Turns out ~12% of loading was spent in this test:
-                        if ':' in value and '-' in value:
-                            return location(loc=value)
-                        else:
-                            raise ValueError
-                    except (TypeError, IndexError, AttributeError, AssertionError, ValueError): # this is not working, just store it as a string
-                        return str(value).strip()
-        return "" # return an empty datatype.
-        # I think it is possible to get here. If the exception at int() or float() returns something other than a
-        # ValueError (Unlikely, Impossible?)
 
     def _processKey(self, format, column):
         """
@@ -335,7 +271,8 @@ class _base_genelist:
                     # locations are very common, add support for them out of the box:
                     d[key] = eval(format[key])
                 else:
-                    d[key] = self._guessDataType(column[format[key]])
+                    d[key] = utils.guessDataType(column[format[key]])
+
             elif key == "gtf_decorators": # special exceptions for gtf files
                 gtf = column[format["gtf_decorators"]].strip()
                 for item in gtf.split("; "):
@@ -347,7 +284,7 @@ class _base_genelist:
                         d[key] = self._guessDataType(value)
         return d
 
-    def save(self, filename=None):
+    def save(self, filename:str = None):
         """
         **Purpose**
 
@@ -363,7 +300,7 @@ class _base_genelist:
 
             list = glload("path/to/filename.glb")
 
-            I generally used extension is glb. Although you can use
+            I generally use the extension glb. Although you can use
             whatever you like.
 
         **Arguments**
@@ -381,7 +318,7 @@ class _base_genelist:
 
         with open(filename, "wb") as oh:
             pickle.dump(self, oh, -1)
-        config.log.info(f"Saved binary version: '{filename}'")
+        config.log.info(f"Saved binary version: '{filename}' containing {len(self)} items")
 
     def from_pandas(self, pandas_data_frame):
         """
@@ -414,3 +351,12 @@ class _base_genelist:
         self._optimiseData()
 
         config.log.info("genelist.from_pandas() imported dataFrame")
+
+    def _findAllLabelsByKey(self, key):
+        """
+        (Internal)
+        Returns a 1D list of all the values under Key.
+        Most useful for things like geneList["Symbol"]
+        geneList["entrez"]
+        """
+        return [x[key] for x in self.linearData]

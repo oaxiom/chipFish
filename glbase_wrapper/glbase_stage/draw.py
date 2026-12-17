@@ -44,11 +44,18 @@ Then it can go::
 
 """
 
-import sys, os, copy, random, numpy, math, statistics
-from collections.abc import Iterable
+import sys
+import os
+import copy
+import random
+import numpy
+import math
+import statistics
+
+from typing import Iterable, Any
 
 from numpy import array, arange, mean, max, min, std, float32
-from scipy.cluster.hierarchy import distance, linkage, dendrogram
+from scipy.cluster.hierarchy import linkage, dendrogram
 from scipy.spatial.distance import pdist # not in scipy.cluster.hierarchy.distance as you might expect :(
 from numpy import polyfit, polyval
 from scipy.stats import linregress
@@ -253,7 +260,7 @@ class draw:
             ls = [len(kargs["data"][key]) for key in col_names]
 
             if not all(x == ls[0] for x in ls):
-                raise Exception("Heatmap data not Square")
+                raise Exception("Heatmap data is not square, and appears to be ragged")
         else:
             # the default is a numpy like array object which can be passed right through.
             data = array(kargs["data"], dtype=float32)
@@ -278,7 +285,15 @@ class draw:
             left_side_tree =          [0.15,    0.15,   0.10,   0.75]
             top_side_tree =           [0.25,    0.90,  0.55,   0.08]
             heatmap_location =        [0.25,    0.15,   0.55,   0.75]
-            loc_col_colbar = [] # not supported?
+
+            if col_colbar:
+                left_side_tree =         [0.10, 0.15, 0.115, 0.75]
+                loc_col_colbar =         [0.225, 0.15, 0.02, 0.75]
+
+            if row_colbar:
+                top_side_tree =          [0.25, 0.926, 0.55, 0.07]
+                loc_row_colbar =         [0.25, 0.905, 0.55, 0.02]
+
         else:
             # positions of the items in the plot:
             # heat_hei needs to be adjusted. as 0.1 is the bottom edge. User wants the bottom
@@ -340,7 +355,7 @@ class draw:
             highlights = list(set(highlights)) # Make it unique, because sometimes duplicates get through and it erroneously reports failure.
             found = [False for i in highlights]
             if row_font_size == 0:
-                row_font_size = 5 # IF the above sets to zero, reset to a reasonable value.
+                row_font_size = 6 # IF the above sets to zero, reset to a reasonable value.
             if "row_font_size" in kargs: # but override ir row_font_size is being used.
                 row_font_size = kargs["row_font_size"] # override size if highlights == True
                 # I suppose this means you could do row_font_size = 0 if you wanted.
@@ -519,25 +534,26 @@ class draw:
                     new_colbar.append([matplotlib_colors.to_rgb(c)])
 
             col_colbar = numpy.array(new_colbar)#.transpose(1,0,2)
+            # unpack the oddly contained data:
+            col_colbar = [tuple(i[0]) for i in col_colbar]
+            cols = list(set(col_colbar))
+            lcmap = ListedColormap(cols)
+            col_colbar_as_col_indeces = [cols.index(i) for i in col_colbar]
 
             ax4 = fig.add_axes(loc_col_colbar)
             if 'imshow' in kargs and kargs['imshow']:
-                col_colbar = numpy.array(new_colbar).transpose(1,0,2)
-                ax4.imshow(col_colbar, aspect="auto",
-                    origin='lower', extent=[0, len(col_colbar),  0, 1],
-                    interpolation=config.get_interpolation_mode(filename))
+                ax4.imshow(numpy.array([col_colbar_as_col_indeces,]).T,
+                           cmap=lcmap,
+                           aspect="auto",
+                           origin='lower', extent=[0, len(col_colbar),  0, 1],
+                           interpolation=config.get_interpolation_mode(filename))
 
             else:
-                col_colbar = numpy.array(new_colbar)
-                # unpack the oddly contained data:
-                col_colbar = [tuple(i[0]) for i in col_colbar]
-                cols = list(set(col_colbar))
-                lcmap = ListedColormap(cols)
-                col_colbar_as_col_indeces = [cols.index(i) for i in col_colbar]
-
-                ax4.pcolormesh(numpy.array([col_colbar_as_col_indeces,]), cmap=lcmap,
-                    vmin=min(col_colbar_as_col_indeces), vmax=max(col_colbar_as_col_indeces),
-                    antialiased=False, edgecolors=edgecolors, lw=0.4)
+                ax4.pcolormesh(numpy.array([col_colbar_as_col_indeces,]),
+                               cmap=lcmap,
+                               vmin=min(col_colbar_as_col_indeces), vmax=max(col_colbar_as_col_indeces),
+                               antialiased=False,
+                               edgecolors=edgecolors, lw=0.4)
 
             ax4.set_frame_on(False)
             ax4.tick_params(top=False, bottom=False, left=False, right=False)
@@ -554,17 +570,20 @@ class draw:
 
             row_colbar = numpy.array(new_colbar)
 
+            # unpack the oddly contained data:
+            row_colbar = [tuple(i[0]) for i in row_colbar]
+            cols = list(set(row_colbar))
+            lcmap = ListedColormap(cols)
+            row_colbar_as_col_indeces = [cols.index(i) for i in row_colbar]
+
             ax4 = fig.add_axes(loc_row_colbar)
             if 'imshow' in kargs and kargs['imshow']:
-                ax4.imshow(row_colbar, aspect="auto",
+                ax4.imshow(numpy.array([row_colbar_as_col_indeces,]), cmap=lcmap,
+                           aspect="auto",
                     origin='lower', extent=[0, len(row_colbar),  0, 1],
                     interpolation=config.get_interpolation_mode(filename))
             else:
-                # unpack the oddly contained data:
-                row_colbar = [tuple(i[0]) for i in row_colbar]
-                cols = list(set(row_colbar))
-                lcmap = ListedColormap(cols)
-                row_colbar_as_col_indeces = [cols.index(i) for i in row_colbar]
+
                 ax4.pcolormesh(numpy.array([row_colbar_as_col_indeces,]).T, cmap=lcmap,
                     vmin=min(row_colbar_as_col_indeces), vmax=max(row_colbar_as_col_indeces),
                     antialiased=False, edgecolors=edgecolors, lw=0.4)
@@ -657,8 +676,7 @@ class draw:
         **Purpose**
             This version of heatmap is a simplified heatmap. It does not accept colnames, row_names
             and it outputs the heatmap better centred and expanded to fill the available space
-            it does not draw a tree and (unlike normal heatmap) draws a black border
-            around. Also, the scale-bar is optional, and by default is switched off.
+            it does not draw a tree. Also, the scale-bar is optional, and by default is switched off.
 
             It is ideal for drawing sequence tag pileup heatmaps. For that is what it was originally made for
             (see track.heatmap())
@@ -760,7 +778,7 @@ class draw:
         cb.set_label(kargs["colbar_label"])
         [label.set_fontsize(5) for label in ax0.get_xticklabels()]
 
-        return(self.savefigure(fig, filename))
+        return self.savefigure(fig, filename)
 
     def _heatmap_and_plot(self,
         peak_data=None,
@@ -1371,94 +1389,6 @@ class draw:
 
         return self.savefigure(fig, filename)
 
-    def _genome_segment(self, figure_axis, loc, feature_list):
-        """
-        draw a representation of the genome using the axis provided by figure_axis
-        loc = the genomic location
-        feature_list = a list of refseq features to draw on the graph.
-        """
-        ax = figure_axis
-        # set the x axis to match.
-        ax.set_xlim([0, len(loc)]) # 1 = 1bp scale.
-        ax.set_ylim([0, 10]) # arbitary.
-
-        ax.set_xticks([0, len(loc)])
-        ax.set_yticks([0, 10])
-
-        ax.tick_params(top=False, bottom=False, left=False, right=False)
-        left_base = loc["left"]
-        for item in feature_list:
-            if item["type"] == "gene":
-                left_most_base = item["loc"]["left"] - loc["left"]
-                right_most_base = item["loc"]["right"] - loc["left"]
-
-                if item["strand"] in positive_strand_labels:
-                    ax.text(left_most_base, 7, item["name"], size=10, ha="left", va="center")
-                    ax.arrow(left_most_base, 6, right_most_base-left_most_base, 0,
-                        alpha=0.5, fc=(0,0,0), width=0.02)
-                elif item["strand"] in negative_strand_labels:
-                    ax.text(right_most_base, 3, item["name"], size=10, ha="right", va="center")
-                    ax.arrow(left_most_base, 4, right_most_base-left_most_base, 0,
-                        alpha=0.5, fc=(0,0,0), width=0.02)
-        ax.axhline(y=5, color='gray', linestyle=":", linewidth=0.5, alpha=0.5)
-        # tidy up stuff:
-        ax.set_frame_on(False)
-        ax.set_yticklabels("")
-        ax.set_xticklabels("")
-        # append the chromosome coords to the figure.
-        ax.text(100, 8, str(loc), size=10, ha="left", va="center")
-
-    def _labeled_figure(self, data=None, axissize=None, filename=None,
-        horizontal_line=True, **kargs):
-        """
-        **Purpose**
-            Draw a figure with a set of labels.
-
-        **Arguments**
-            filename
-                filename to save to. May get modified depending upon the current
-                draw mode.
-
-            data
-                A set of values if this form: {"pos": (x,y), "label": label}
-
-            horizontal_line (Optional, default=True)
-                draw  horizontal line at y axis 0.
-
-            axissize (Required)
-                the axis dimensions (x and y maximal limits).
-
-            Common Arguments also supported:
-                figsize - tuple specifying the figure aspect
-                dpi - the dpi (only supported for ps outputs)
-        """
-        position_plot = [0.02, 0.05, 0.96, 0.9]
-
-        fig = self.getfigure(**kargs)
-
-        ax1 = fig.add_subplot(131)
-        ax1.set_position(position_plot)
-        ax1.set_xlim([0, axissize[0]])
-        ax1.set_ylim([0, axissize[1]])
-        if "ylim" and kargs["ylim"]:
-            ax1.set_ylim(kargs["ylim"])
-        if horizontal_line:
-            ax1.axhline(y=4.5, color='gray', linestyle=":", linewidth=1.5)
-
-        for l in data:
-            # draw an arrow.
-            ax1.text(l["pos"][0], l["pos"][1], l["label"], size=8, ha="left", va="bottom",
-                rotation="vertical")
-
-        if "genomic_features" in kargs:
-            # I've got some genomic features, I want to draw them.
-            position_genomic = [0.02, 0.05, 0.96, 0.1]
-            ax3 = fig.add_subplot(133)
-            ax3.set_position(position_genomic)
-            self._genome_segment(ax3, kargs["loc"], kargs["genomic_features"])
-
-        return(self.savefigure(fig, filename))
-
     def _plot_and_histogram(self, filename=None, data=None, figsize=(5,5), **kargs):
         """
         Draw a graph plot and a histogram on the right hand side.
@@ -1510,11 +1440,7 @@ class draw:
             ax3.set_position(position_genomic)
             self._genome_segment(ax3, kargs["loc"], kargs["genomic_features"])
 
-        return(self.savefigure(fig, filename))
-
-    # Salted for deprecation
-    def _qplotxy(self, list_of_tuples_data, filename=None, labels=None, **kargs):
-        self.qplotxy(list_of_tuples_data, filename=filename, labels=labels, **kargs)
+        return self.savefigure(fig, filename)
 
     def qplotxy(self, list_of_tuples_data, filename=None, labels=None, **kargs):
         """
@@ -1550,7 +1476,7 @@ class draw:
             leg.get_frame().set_alpha(0.5)
             [t.set_fontsize(6) for t in leg.get_texts()]
 
-        return(self.savefigure(fig, filename))
+        return self.savefigure(fig, filename)
 
     def _vennDiagram2(self, left, right, overlap, filename=None,
         proportional=False, plot_sig=False, labels=None,
@@ -1983,7 +1909,7 @@ class draw:
         # See savefigure() for the actual specification
         return plot.figure(figsize=data[aspect][size])
 
-    def savefigure(self, fig, filename, size=config.draw_size, bbox_inches=None, dpi=None):
+    def savefigure(self, fig, filename, bbox_inches=None, dpi=None):
         """
         **Purpose**
             Save the figure
@@ -2259,10 +2185,17 @@ class draw:
 
         return self.savefigure(fig, filename)
 
-    def nice_scatter(self, x=None, y=None, filename=None, do_best_fit_line=False,
-        print_correlation=False, spot_size=4, plot_diag_slope=False, label_fontsize=6,
-        highlights=None,
-        **kargs):
+    def nice_scatter(self,
+                     x=None,
+                     y=None,
+                     filename: str = None,
+                     do_best_fit_line: bool = False,
+                     print_correlation: bool = False,
+                     spot_size=4,
+                     plot_diag_slope: bool = False,
+                     label_fontsize=6,
+                     highlights=None,
+                     **kargs):
         """
         **Purpose**
             Draw a nice simple scatter plot
@@ -2295,6 +2228,8 @@ class draw:
                 valid are:
                     r = R (Correlation coefficient)
                     r2 = R^2.
+                    Pearson
+                    Spearman
 
             spot_size (Optional, default=5)
                 The size of each dot.
@@ -2328,6 +2263,7 @@ class draw:
             (ar, br) = polyfit(x, y, 1)
             xr = polyval([ar,br], x)
             slope, intercept, r_value, p_value, std_err = linregress(x,y)
+            print(r_value, p_value)
 
             # I think this line is actually wrong?
             mx = [min(x), max(x)]
@@ -2339,13 +2275,22 @@ class draw:
 
             if print_correlation:
                 if print_correlation == "r":
-                    ax.set_title("R=%.4f" % r_value)
+                    ax.set_title(f"R={r_value:.2f} p={p_value:.2e}", fontsize=6)
+
                 elif print_correlation == "r2":
-                    ax.set_title("R2=%.4f" % (r_value*r_value))
+                    ax.set_title(f"R2={r_value*r_value:.2f} p={p_value:.2e}", fontsize=6)
+
                 elif print_correlation == "pearson":
-                    ax.set_title("Pearson=%.4f" % scipy.stats.pearsonr(x,y)[0])
+                    # This is the same as R
+                    r, p = scipy.stats.pearsonr(x, y)
+                    ax.set_title(f"Pearson={r:.2f} p={p:.2e}", fontsize=6)
+
+                elif print_correlation == "spearman":
+                    r, p = scipy.stats.spearmanr(x, y)
+                    ax.set_title(f"Spearman={r:.2f} p={p:.2e}", fontsize=6)
+
         if plot_diag_slope:
-            ax.plot([min(x+y), max(x+y)], [min(x+y), max(x+y)], ":", color="grey")
+            ax.plot([min(x+y), max(x+y)], [min(x+y), max(x+y)], ":", lw=0.5, color="grey")
 
         if highlights:
             for h in highlights:
@@ -2357,11 +2302,13 @@ class draw:
         if "logy" in kargs and kargs["logy"]:
             ax.set_yscale("log", basey=kargs["logy"])
 
+        ax.tick_params(axis='both', labelsize=6)
+
         self.do_common_args(ax, **kargs)
 
         return self.savefigure(fig, filename)
 
-    def bar_chart(self, filename=None, genelist=None, data=None, cols=None, **kargs):
+    def bar_chart(self, filename:str = None, genelist=None, data=None, cols=None, **kargs):
         """
         **Purpose**
             draw a bar chart with error bars and interpret and package the data coming from a genelist-like object
@@ -2488,7 +2435,7 @@ class draw:
         #[t.set_fontsize(6) for t in ax3.get_yticklabels()] # generally has to go last.
         [t.set_fontsize(6) for t in ax.get_yticklabels()]
 
-        return(self.savefigure(fig, filename))
+        return self.savefigure(fig, filename)
 
     def pie(self, data, labels, filename, aspect="square", title=None, colours=None,
         draw_percents=False, cmap=None, font_size=12, **kargs):
@@ -2522,7 +2469,7 @@ class draw:
         if title:
             ax.set_title(title)
 
-        return(self.savefigure(fig, filename))
+        return self.savefigure(fig, filename)
 
     def beanplot(self, data, filename, violin=True, order=None, mean=False, median=True, alpha=0.2,
         beans=True, IQR=False, covariance=0.2, **kargs):
@@ -2918,13 +2865,13 @@ class draw:
                 yd.append(d)
 
 
-        ax.scatter(xd, yd, edgecolors='black', lw=0.5, c='none', s=15)
+        ax.scatter(xd, yd, edgecolors='none', lw=0.5, c='lightgrey', s=10, alpha=0.5)
         if False not in [i>=3 for i in lengths]:
             if draw_stds:
-                ax.errorbar(xs, means, yerr=stds, barsabove=True, fmt='none', capsize=4, capthick=0.5, ls='-', color='black', lw=0.5)
+                ax.errorbar(xs, means, yerr=stds, barsabove=True, fmt='none', capsize=4, capthick=0.3, ls='-', color='black', lw=0.5)
             else:
                 ax.bar(xs, means, ls='-', color='black', lw=0.5)
-
+        ax.errorbar(xs, means, yerr=stds, barsabove=True, fmt='none', capsize=1, capthick=0.3, ls='-', color='black', lw=0.5)
         #ax.set_ylim([0, max(yd)+10])
         ax.set_xlim([-0.2, len(labs)+0.2])
         ax.set_xticks(xs)
@@ -2941,15 +2888,18 @@ class draw:
 
         real_filename = self.savefigure(fig, filename)
         config.log.info("dotbarplot: Saved dotbarplot to '%s'" % (real_filename))
-        return(real_filename)
+        return real_filename
 
     def proportional_bar(self,
-        filename,
-        data_dict,
-        key_order=None,
-        title='',
-        cols=None,
-        **kargs):
+                         filename:str,
+                         data_dict:dict,
+                         key_order: list | None = None,
+                         title:str = '',
+                         cols=None,
+                         already_perc:bool = False,
+                         dont_show_numbers:bool = False,
+                         plot_hei_adjuster:float = 0.04,
+                         **kargs):
         '''
         **Purpose**
             Draw a bar plot, but with proporional bars.
@@ -2970,9 +2920,11 @@ class draw:
             ...
 
         '''
-        #assert filename, 'A filename to save the image to is required'
-        assert data_dict, 'data_dict is required'
         assert isinstance(data_dict, dict), 'data_dict is not a dict'
+
+        figsize = [4,3]
+        if 'figsize' in kargs and kargs['figsize']:
+            figsize = kargs['figsize']
 
         if not cols:
             cols = plot.rcParams['axes.prop_cycle'].by_key()['color']
@@ -3009,11 +2961,11 @@ class draw:
             scaled[k] /= sums
             scaled[k] *= 100
 
-        plot_hei = (0.8) - (0.04*len(labs))
+        plot_hei = (0.98) - (plot_hei_adjuster*len(labs))
 
         plot.rcParams['pdf.fonttype'] = 42
-        fig = plot.figure(figsize=[4,3])
-        fig.subplots_adjust(left=0.35, right=0.95, bottom=plot_hei,)
+        fig = plot.figure(figsize=figsize)
+        fig.subplots_adjust(left=0.35, right=0.95, top=0.98, bottom=plot_hei,)
         ax = fig.add_subplot(111)
         ax.set_prop_cycle('color', cols)
 
@@ -3025,7 +2977,13 @@ class draw:
         for k in vals:
             ax.barh(ypos, scaled[k], 0.7, label=k, left=bots)
             for y, v, s, b in zip(ypos, vals[k], scaled[k], bots):
-                ax.text(b+(s//2), y, '{0:,.0f} ({1:.0f}%)'.format(v, s), ha='center', va='center', fontsize=6)
+                if already_perc:
+                    ax.text(b + (s // 2), y, '{1:.0f}%'.format(v, s), ha='center', va='center', fontsize=4)
+                else:
+                    if dont_show_numbers:
+                        ax.text(b + (s // 2), y, '{1:.0f}%'.format(v, s), ha='center', va='center', fontsize=4)
+                    else:
+                        ax.text(b+(s//2), y, '{0:,.0f} ({1:.0f}%)'.format(v, s), ha='center', va='center', fontsize=4)
             bots += scaled[k]
 
         ax.set_yticks(ypos)
@@ -3042,6 +3000,8 @@ class draw:
         [t.set_fontsize(6) for t in ax.get_xticklabels()]
 
         self.do_common_args(ax, **kargs)
+
+        #fig.tight_layout()
 
         real_filename = self.savefigure(fig, filename)
         config.log.info("proportional_bar: Saved '{0}'".format(real_filename))

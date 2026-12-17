@@ -10,11 +10,72 @@ So excuse the terrible code in places. I will deprecate occasional functions fro
 
 """
 
-import sys, os, numpy, string, csv, random, math, pickle, gzip
+import sys
+import os
+import numpy
+import math
+import pickle
+import gzip
+
 import scipy.stats as stats
 from scipy.ndimage.filters import uniform_filter1d
 
 from . import config
+import itertools
+
+from .location import location
+
+def permute_one_nucleotide(motif, alphabet={"A", "C", "G", "T"}):
+       return list(set(itertools.chain.from_iterable([[motif[:pos] + nucleotide + motif[pos + 1 :] for nucleotide in alphabet] for pos in range(len(motif))])))
+
+def guessDataType(value):
+    """
+    (Internal)
+
+    Take a guess at the most reasonable datatype to store value as.
+    returns the resulting data type based on a list of logical cooercions
+    (explain as I fail each cooercion).
+    Used internally in _loadCSV()
+    I expect this will get larger and larger with new datatypes, so it's here as
+    as a separate function.
+
+    Datatype coercion preference:
+    float > list > int > location > string
+    """
+
+    try: # see if the element is a float()
+        if "." in value: # if no decimal point, prefer to save as a int.
+            return float(value)
+        elif 'e' in value: # See if we can coocere from scientific notation
+            return float(value)
+        else:
+            raise ValueError
+
+    except ValueError:
+        try:
+            # Potential error here if it is a list of strings?
+            if '[' in value and ']' in value and ',' in value and '.' in value: # Probably a Python list of floats
+                return [float(i) for i in value.strip(']').strip('[').split(',')]
+            elif '[' in value and ']' in value and ',' in value: # Probably a Python list of ints
+                return [int(i) for i in value.strip(']').strip('[').split(',')]
+            else:
+                raise ValueError
+
+        except ValueError:
+            try: # see if it's actually an int?
+                return int(value)
+            except ValueError:
+                try: # see if I can cooerce it into a location:
+                    # Turns out ~12% of loading was spent in this test:
+                    if ':' in value and '-' in value:
+                        return location(loc=value)
+                    else:
+                        raise ValueError
+                except (TypeError, IndexError, AttributeError, AssertionError, ValueError): # this is not working, just store it as a string
+                    return str(value).strip()
+
+    # Should this throw an error?
+    return "" # return an empty datatype
 
 def library(args):
     """
@@ -51,23 +112,14 @@ def expandDegenerateMotifs(motif):
         else:
             newlist.append((1, n, nm[n]))
 
-    if not newlist: return([motif]) # no degenerate elements in the motif
+    if not newlist:
+        return [motif] # no degenerate elements in the motif
 
     l = []
     #print newlist
     iti(newlist, 0, None, l)
 
     return l
-'''
-def moving_average(_list, window=20, normalise=False, bAbsiscaCorrect=True):
-    assert window < len(_list), "the window size for the moving average is too large"
-    assert window >= 1, "the window size is too small (%s < 1)" % window
-
-    if window == 1: # just return the original array
-        return numpy.arange(0, len(_list)), _list
-
-    return uniform_filter1d(_list, size=window, mode='reflect')[window//2:-window//2] # emulates previous version;
-'''
 
 def moving_average(a, window):
     ret = numpy.cumsum(a, dtype=float)
@@ -206,36 +258,6 @@ def qcollide(Aleft, Aright, Bleft, Bright):
     #print "unhandled!"
     return False
 
-def FASTAToLIST(filename):
-    """
-    load a fasta file and output it into a big list;
-    expects filename to be correct
-    """
-    try:
-        openfile = open(filename, "rb")
-    except IOError:
-        print("Error opening File:", filename)
-        sys.exit()
-
-    record = ""
-    elementList = []
-    entry = Node("empty")
-    for line in openfile:
-        if line[:1] != ">": # not a FASTA block, so add this line to the sequence
-            entry.seq += line.replace("\n", "").replace("\r", "")
-
-        if line[:1] == ">": # fasta start block
-            # start recording
-            # add the old Node to the list
-            if entry.name != "empty":
-                # convert the list to a tuple
-                n = entry.seq.lower()
-                elementList.append(n) # and stick it on the big list
-            entry = Node(line) # make a new node
-
-    # all done;
-    return elementList
-
 # This code comes from http://www.johndcook.com/standard_deviation.html
 # the point of all this complexity is to allow incremental computation of mean and std in
 # a numerically stable way.
@@ -357,14 +379,14 @@ def fold_change(c1, c2, log=2, pad=1e-6):
         c2v = c2 + pad
         if c2v > c1v:
             if log:
-                return(math.log((c2v/c1v), log))
+                return math.log((c2v/c1v), log)
             else:
-                return((c2v/c1v))
+                return (c2v/c1v)
         else:
             if log:
-                return(-math.log(c1v/c2v, log))
+                return -math.log(c1v/c2v, log)
             else:
-                return(-(c1v/c2v))
+                return -(c1v/c2v)
 
     except (OverflowError, ZeroDivisionError, ValueError):
         if c2v > c1v:
@@ -433,3 +455,19 @@ def fastqPE(filename1, filename2, gziped=True):
         yield ({"name": name1, "strand": strand1, "seq": seq1, "qual": qual1},
             {"name": name2, "strand": strand2, "seq": seq2, "qual": qual2})
     return
+
+def make_unique(list_of_strings):
+    # Make them unique, for things like sample names.
+
+    if len(set(list_of_strings)) == len(list_of_strings):
+        return list_of_strings
+
+    # list not unqiue
+    newl = []
+    idx = 0
+    for item in list_of_strings:
+        while item in newl:
+            item = f'{item}{idx}'
+        newl.append(item)
+
+    return newl

@@ -6,29 +6,32 @@ Basic handling for microarray and rna-seq and realtime PCR like data
 
 """
 
-import sys, os, csv, string, math, collections
-
-from operator import itemgetter
+import os
+import csv
 
 import numpy
-from numpy import array, arange, meshgrid, zeros, linspace, mean, object_, std
 import gzip as gzipfile
 
 from . import config
 from .draw import draw
 from .genelist import genelist
-from .progress import progressbar
-from .errors import AssertionError, ArgumentError, ExpressionNonUniqueConditionNameError
-from .utils import qdeepcopy
+from .errors import ArgumentError, ExpressionNonUniqueConditionNameError
 
 class base_expression(genelist):
-    def __init__(self, filename=None, loadable_list=None, format=None, expn=None, silent:bool=False, gzip=False, **kargs):
+    def __init__(self,
+                 filename:str | None = None,
+                 loadable_list:list | None = None,
+                 format:dict | str | None = None,
+                 expn=None,
+                 silent:bool = False,
+                 gzip:bool = False,
+                 cond_names:list | None = None,
+                 **kargs):
         """
         See the documentation in the expression class.
 
         This is the underlying base expression object and is not designed for direct usage.
-        """
-        '''
+
         if not loadable_list:
             # these are only required if not loading a list
             assert expn, "'expn' argument cannot be empty"
@@ -38,17 +41,16 @@ class base_expression(genelist):
         else:
             # probably should put some more sanity checking in here.
             assert loadable_list[0], "the list to load does not appear to be a proper list"
-        '''
+        """
+        genelist.__init__(self)
 
         if "cv_err" in kargs or "err_up" in kargs or "err_dn" in kargs:
             raise NotImplementedError("Whoops! I haven't finished expression class - cv_err, err_up and err_dn are not implemented")
 
-        valig_args = ["cond_names", "name", "force_tsv", "nan_value"]
+        valig_args = ["name", "force_tsv", "nan_value"]
         for k in kargs:
             if k not in valig_args:
                 raise ArgumentError(self.__init__, k)
-
-        genelist.__init__(self)
 
         self.filename = filename
         self._conditions = [] # Provide a dummy conditions temporarily
@@ -60,11 +62,20 @@ class base_expression(genelist):
             self.name = "".join(self.filename.split(".")[:-1])
 
         if not loadable_list and not expn:
-            config.log.info("expression: made an empty expression object")
-            return
+            config.log.warning("expression: made an empty expression object")
+            return None
 
         if loadable_list:
-            self.load_list(loadable_list, expn, **kargs)
+            if expn:
+                self.load_list(loadable_list, expn, cond_names=cond_names, **kargs)
+
+            elif cond_names:
+                self.load_list(loadable_list, None, cond_names=list(cond_names), **kargs)
+
+            elif not cond_names:
+                config.log.warning('No condition names provided, using default names')
+                self.load_list(loadable_list, expn, cond_names=list(cond_names), **kargs) # Hope user knows what they are doing and sends an ordered Iterable;
+
         else:
             # This is a placeholder at the moment,
             # I reload the expn and err values back into the format
@@ -83,8 +94,8 @@ class base_expression(genelist):
 
             self.loadCSV(filename=filename, format=format, gzip=gzip) # no need for error checking here - it's in genelist now.
 
-            if "cond_names" in kargs and kargs["cond_names"]:
-                self._conditions = kargs["cond_names"]
+            if cond_names:
+                self._conditions = list(cond_names) # Hope user knows what they are doing and sends an ordered Iterable;
             else:
                 # re-open the file and try to guess the conditions
                 # reopen the file to get the condition headers.
@@ -126,11 +137,11 @@ class base_expression(genelist):
                     config.log.info('\n' + "\n".join([f"{n}\t{i}" for n, i in enumerate(self._conditions)]))
 
         # coerce the conditions errs etc to floats
-        nans = set(('nan', 'Nan', 'NaN'))
+        nans = {'nan', 'Nan', 'NaN'}
         for idx, i in enumerate(self.linearData):
             try:
                 # Nan policy:
-                if True in [t in nans for t in i["conditions"]]:
+                if any(t in nans for t in i["conditions"]):
                     config.log.warning("line {0}, contains Nan, filling with 0".format(idx))
                     newc = []
                     for c in i['conditions']:
@@ -338,7 +349,7 @@ class base_expression(genelist):
                     writer.writerow(line + interleaved_data)# conditions go last.
             else:
                 if not no_header:
-                    title_row = [k for k in write_keys in k in list(self.keys())]
+                    title_row = [k for k in write_keys if k in list(self.keys())]
                     writer.writerow(write_keys + self.getConditionNames() + [f"err_{i}" for i in self.getConditionNames()])
 
                 for data in self.linearData:
@@ -359,7 +370,9 @@ class base_expression(genelist):
 
         return None
 
-    def sort(self, key, reverse=False):
+    def sort(self,
+             key:str,
+             reverse:bool = False):
         """
         This is slightly different from the vanilla genelist's sort - you can pass it the name of
         a condition. Take care to make sure the condition name is not also a valid list key.
@@ -386,7 +399,7 @@ class base_expression(genelist):
         assert (key in self.linearData[0]) or key in self._conditions, f"'{key}' search key not found in list or array data"
 
         if key in self.linearData[0]:
-            return(genelist.sort(self, key, reverse=reverse)) # use the parents sort.
+            return genelist.sort(self, key, reverse=reverse) # use the parents sort.
         else:
             if key in self._conditions:
                 name_index = self._conditions.index(key)
@@ -397,7 +410,13 @@ class base_expression(genelist):
                 return True
         return False
 
-    def load_list(self, list_to_load, expn=None, name=False, cond_names=None, nan_value=0):
+    def load_list(self,
+                  list_to_load:list,
+                  expn=None,
+                  name=False,
+                  cond_names=None,
+                  nan_value=0
+                  ):
         """
         **Purpose**
             You've generated your own [{ ... }, { ...}] like list
@@ -406,7 +425,7 @@ class base_expression(genelist):
             This is the method to do that officially.
 
             This method should be used with care. Some sanity
-            checking is done. But not very much.
+            checking is done. But not as much as should be.
 
             This load_list is modified for expression-like genelists.
             (eg. expression()). Here you can load keys into conditions based on
@@ -416,7 +435,7 @@ class base_expression(genelist):
             list_to_load
                 must be a list of dicts.
 
-            expn (optional)
+            expn (Optional)
                 A list of key names to construct the expression data from
                 If not specified then it assumes your list already has a correctly formatted
                 "conditions" key.
@@ -497,7 +516,7 @@ class base_expression(genelist):
         """
         assert condition_names, 'You must specify condition_names'
         assert isinstance(condition_names, list), 'condition_names must be a list of colun names'
-        if len(self) >0:
+        if len(self) > 0:
             config.log.warning('expression.from_pandas() will overwrite the existing data in the expression')
 
         newl = []
@@ -521,13 +540,15 @@ class base_expression(genelist):
 
         config.log.info("expression.from_pandas() imported dataFrame")
 
-    def getConditionNames(self):
+    def getConditionNames(self) -> list:
         """
         returns a list of the condition headers
         """
-        return(list(self._conditions))
+        return list(self._conditions)
 
-    def setConditionNames(self, new_cond_names):
+    def setConditionNames(self,
+                          new_cond_names:list
+                          ) -> list:
         """
         rename the conditions names for the expression data
 

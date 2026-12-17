@@ -6,7 +6,13 @@ renamed to glglob as it clashes with a matplotlib and python module name
 
 """
 
-import sys, os, csv, string, math, numpy, pickle
+import sys
+import os
+import csv
+import string
+import math
+import numpy
+import pickle
 
 from numpy import array, zeros, object_, arange
 from copy import deepcopy
@@ -51,7 +57,6 @@ class glglob(_base_genelist): # cannot be a genelist, as it has no keys...
 
         if args: # So we can have empty glglobs.
             self.linearData = [i for i in args]
-            print(self.linearData)
             self._optimiseData()
         else:
             self.linearData = []
@@ -83,7 +88,7 @@ class glglob(_base_genelist): # cannot be a genelist, as it has no keys...
 
     def loadCSV(self):
         config.log.error("glglobs cannot be represented as a CSV/TSV file, use glload() to load binary files")
-        return(False)
+        return False
 
     def saveCSV(self):
         config.log.error("glglobs cannot be represented as a CSV/TSV file, use .save() to save binary files")
@@ -96,7 +101,7 @@ class glglob(_base_genelist): # cannot be a genelist, as it has no keys...
         glglobs should be accesible by name.
         """
         if value in self.__list_name_lookback:
-            return(self.linearData[self.__list_name_lookback[value]]) # get the actual item
+            return self.linearData[self.__list_name_lookback[value]] # get the actual item
         return None
 
     def __setitem__(self, value):
@@ -191,6 +196,7 @@ class glglob(_base_genelist): # cannot be a genelist, as it has no keys...
                 row_cluster=row_cluster, col_cluster=col_cluster, bracket=bracket,
                 jaccard=jaccard,
                 **kargs)
+        return None
 
     def __compare_fast(self, key=None, filename=None, method=None, delta=200, matrix_tsv=None,
         row_cluster=True, col_cluster=True, bracket=None, pearson_tsv=None, bin_size=2000,
@@ -989,7 +995,7 @@ class glglob(_base_genelist): # cannot be a genelist, as it has no keys...
                 row_cluster=False, col_cluster=True, colour_map=cm.Reds, heat_wid=0.7, heat_hei=0.7, bracket=[0,tab.max()])
 
         config.log.info("overlap_heatmap: Saved overlap heatmap to '%s'" % ret["real_filename"])
-        return(tab)
+        return tab
 
     def __peak_cluster(self, list_of_peaks, merge_peaks_distance):
         # Merge overlapping peaks
@@ -1739,25 +1745,17 @@ class glglob(_base_genelist): # cannot be a genelist, as it has no keys...
             The resorted row names (as a list) and a heatmap in filename
 
         '''
-
-        format = {'force_tsv': True, 'pvalue': 1, 'name': 0}
-
-        main_cluster_membership = {}
         number_of_clusters = len(self)
         go_store = {}
-        main_cluster_membership = {}
         cond_names_idx = {}
 
         for idx, go in enumerate(self.linearData):
             cond_names_idx[go.name] = idx
             if not go:
-                config.log.warning("GO_heatmap: GO list '%s' was empty, skipping" % go.name)
+                config.log.warning(f"GO_heatmap: GO list '{go.name}' was empty, skipping")
                 continue
 
             go.sort(pvalue_key)
-            #go.reverse() # huh?
-
-            #print(go)
 
             if ontology:
                 this_ont = go.getRowsByKey('ontology', ontology)
@@ -1777,7 +1775,6 @@ class glglob(_base_genelist): # cannot be a genelist, as it has no keys...
                             go_store[item['name']] = [-1] * (number_of_clusters)
                         go_store[item['name']][idx] = item[pvalue_key]
 
-
         # fill in the holes:
         for go in self.linearData:
             for k in go_store:
@@ -1787,19 +1784,15 @@ class glglob(_base_genelist): # cannot be a genelist, as it has no keys...
                     if do_negative_log10:
                         if float(item[pvalue_key]) < p_value_limit:
                             if item['name'] not in go_store:
-                                go_store[item['name']] = [-1] * (number_of_clusters)
+                                go_store[item['name']] = [-1] * number_of_clusters
                             go_store[k][cond_names_idx[go.name]] = -math.log10(float(this_k[0][pvalue_key]))
                     else:
                         if float(item[pvalue_key]) > -math.log10(p_value_limit): # i.e. 0.01
                             if item['name'] not in go_store:
-                                go_store[item['name']] = [-1] * (number_of_clusters)
+                                go_store[item['name']] = [-1] * number_of_clusters
                             go_store[k][cond_names_idx[go.name]] = float(this_k[0][pvalue_key])
 
-        newe = []
-
-        for k in go_store:
-            newe.append({'name': k.replace("~", ":"), 'conditions': go_store[k]}) # REPAIR DAVID GO names
-
+        newe = [{'name': k.replace("~", ":"), 'conditions': go_store[k]} for k in go_store] # REPAIR DAVID GO names
         cond_names = sorted(zip(list(cond_names_idx.keys()), list(cond_names_idx.values())), key=itemgetter(1))
         cond_names = [i[0] for i in cond_names]
 
@@ -1829,7 +1822,7 @@ class glglob(_base_genelist): # cannot be a genelist, as it has no keys...
             draw_numbers_font_size=draw_numbers_font_size,
             **kargs)
 
-        config.log.warning("GO_heatmap: Saved heatmap '%s'" % filename)
+        config.log.warning(f"GO_heatmap: Saved heatmap '{filename}'")
         return reversed(res["reordered_rows"])
 
     def measure_density(self,
@@ -1937,7 +1930,7 @@ class glglob(_base_genelist): # cannot be a genelist, as it has no keys...
         if log:
             expn.log(2, .1)
 
-        return(expn)
+        return expn
 
     def measure_enrichment(self,
         trks,
@@ -2042,7 +2035,7 @@ class glglob(_base_genelist): # cannot be a genelist, as it has no keys...
         if log:
             expn.log(2, .1)
 
-        return(expn)
+        return expn
 
     def redefine_peaks(self,
         super_set_of_peaks,
@@ -2234,11 +2227,11 @@ class glglob(_base_genelist): # cannot be a genelist, as it has no keys...
         for f in rets:
             config.log.info('    %s: %s peaks' % (f, len(rets[f])))
 
-        return(rets)
+        return rets
 
     def chip_seq_heatmap(self,
-        list_of_peaks,
-        list_of_trks,
+        list_of_peaks:list,
+        list_of_trks:list,
         filename:str = None,
         norm_by_library_size:bool = False,
         bins:int = 100,
@@ -2385,6 +2378,9 @@ class glglob(_base_genelist): # cannot be a genelist, as it has no keys...
         assert not (sort_by_sum_intensity and sort_by_intensity), 'sort_by_sum_intensity and sort_by_intensity cannot both be True'
         if 'normalize' in kargs: raise AssertionError('normalize has been deprecated, use norm_by_library_size')
         if 'normalise' in kargs: raise AssertionError('normalise has been deprecated, use norm_by_library_size')
+
+        if not isinstance(list_of_peaks, list): list_of_peaks = list(list_of_peaks)
+        if not isinstance(list_of_trks, list): list_of_trks = list(list_of_trks)
 
         total_rows = 0
 
@@ -2576,54 +2572,42 @@ class glglob(_base_genelist): # cannot be a genelist, as it has no keys...
 
         brackets = None
 
-        if per_column_bracket:
-            bracket = None
-            # Suggest brackets:
-
+        def _guess_brackets():
             t_stats = []
             brackets = []
-            for tindex, _ in enumerate(list_of_trks): # I can have track-wise brackets;
+            for tindex, _ in enumerate(list_of_trks):  # I can have track-wise brackets;
                 for plidx, peaklist in enumerate(list_of_peaks):
-                    tab_max = max([tab.max() for tab in matrix[tindex][plidx]]) # need to get new tab_max for log'd values.
+                    tab_max = max(
+                        [tab.max() for tab in matrix[tindex][plidx]])  # need to get new tab_max for log'd values.
                     tab_min = min([tab.min() for tab in matrix[tindex][plidx]])
-                    #tab_median = numpy.median([numpy.median(tab) for tab in list_of_tables])
+                    # tab_median = numpy.median([numpy.median(tab) for tab in list_of_tables])
                     tab_mean = mean([numpy.average(tab) for tab in matrix[tindex][plidx]])
                     tab_std = numpy.std(numpy.array([tab for tab in matrix[tindex][plidx]]))
                     t_stats.append((tab_max, tab_min, tab_mean, tab_std))
 
-                config.log.info('chip_seq_heatmap: trk={0} min={1:.2f}, max={2:.2f}, mean={3:.2f}, stdev={4:.2f}'.format(list_of_trks[tindex]['name'], tab_min, tab_max, tab_mean, tab_std))
+                config.log.info(
+                    'chip_seq_heatmap: trk={0} min={1:.2f}, max={2:.2f}, mean={3:.2f}, stdev={4:.2f}'.format(
+                        list_of_trks[tindex]['name'], tab_min, tab_max, tab_mean, tab_std))
 
                 tab_range = tab_max - tab_min
-                top = tab_min + tab_range*range_bracket[0]
-                bot = tab_min + tab_range*range_bracket[1]
+                top = tab_min + tab_range * range_bracket[0]
+                bot = tab_min + tab_range * range_bracket[1]
                 brackets.append([top, bot])
                 config.log.info("chip_seq_heatmap: trk={0}, suggested bracket=({1:.2f}, {2:.2f})".format(list_of_trks[tindex]['name'], brackets[tindex][0], brackets[tindex][1]))
+            return bracket, brackets
+
+        if per_column_bracket:
+            bracket = None
+            # Suggest brackets:
+            _, brackets = _guess_brackets()
         else:
             # Suggest brackets:
             if bracket:
+                _, _ = _guess_brackets() # Still suggest
                 pass # USe the arg
+
             else: # Guess a bracket for all heatmaps;
-                t_stats = []
-                brackets = []
-                for tindex, _ in enumerate(list_of_trks): # I can have track-wise brackets;
-                    for plidx, peaklist in enumerate(list_of_peaks):
-                        tab_max = max([tab.max() for tab in matrix[tindex][plidx]]) # need to get new tab_max for log'd values.
-                        tab_min = min([tab.min() for tab in matrix[tindex][plidx]])
-                        #tab_median = numpy.median([numpy.median(tab) for tab in list_of_tables])
-                        tab_mean = mean([numpy.average(tab) for tab in matrix[tindex][plidx]])
-                        tab_std = numpy.std(numpy.array([tab for tab in matrix[tindex][plidx]]))
-                        t_stats.append((tab_max, tab_min, tab_mean, tab_std))
-
-                    config.log.info('chip_seq_heatmap: trk={0} min={1:.2f}, max={2:.2f}, mean={3:.2f}, stdev={4:.2f}'.format(list_of_trks[tindex]['name'], tab_min, tab_max, tab_mean, tab_std))
-
-                    tab_range = tab_max -tab_min
-                    top = tab_min + tab_range*range_bracket[0]
-                    bot = tab_min + tab_range*range_bracket[1]
-                    brackets.append([top, bot])
-
-                bracket = [max([b[0] for b in brackets]), max([b[1] for b in brackets])]
-                brackets = None
-                config.log.info("chip_seq_heatmap: suggested bracket=({:.2f}, {:.2f})".format(bracket[0], bracket[1]))
+                bracket, _ = _guess_brackets()
 
         if filename:
             real_filename = self.draw.grid_heatmap(

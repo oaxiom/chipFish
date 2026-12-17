@@ -6,15 +6,18 @@
 
 """
 
-import sys, os, csv, string, math, copy, heapq, itertools, functools, statistics
+import copy
+import math
+import functools
+import statistics
 
 from operator import itemgetter
-from collections.abc import Iterable
+from typing import Any, Iterable
 
-import numpy, scipy
-from numpy import array, arange, meshgrid, zeros, linspace, mean, object_, std # this should be deprecated
-from scipy.cluster.hierarchy import distance, linkage, dendrogram
-from scipy.cluster.vq import vq, kmeans, whiten, kmeans2
+import numpy
+import scipy
+from scipy.cluster.hierarchy import linkage, dendrogram
+from scipy.cluster.vq import vq, kmeans, whiten
 from scipy.spatial.distance import pdist
 import matplotlib.pyplot as plot
 import matplotlib.cm as cm
@@ -22,41 +25,36 @@ from scipy.stats import ttest_ind, mannwhitneyu
 
 from . import config, utils
 from .base_expression import base_expression
-from .draw import draw
 from .progress import progressbar
-from .errors import AssertionError, ArgumentError
+from .errors import AssertionError
 from .genelist import genelist, Genelist # Name mangling for the win!
 from .location import location
 from .stats import stats
 
 if config.NETWORKX_AVAIL and config.PYGRAPHVIZ_AVAIL:
     from .network import network
-    # 2to3 problem:
-    #if config.PYDOT_AVAIL:
-    #    from bayes import bayes # Requires graphviz, but will probably port it later.
-
-if config.SKLEARN_AVAIL:
-    #from .learning import learning
-    from .manifold_pca import manifold_pca
-
-if config.NETWORKX_AVAIL and config.PYGRAPHVIZ_AVAIL and config.SKLEARN_AVAIL:
-    from .manifold_mdsquish import manifold_mdsquish
 
 class expression(base_expression):
-    def __init__(self, filename=None, loadable_list=None, format=None, expn=None, gzip=False, **kargs):
+    def __init__(self,
+                 filename: str | None = None,
+                 loadable_list: Iterable | None = None,
+                 format: Any = None,
+                 expn: Any = None,
+                 gzip: bool = False,
+                 cond_names: list = None,
+                 **kargs: Any
+                 ):
         """
         **Purpose**
             The base container for expression data.
 
             Please note that:
             Expression analysis in glbase requires easily manipulatable data.
-            Examples for normalisation are
-            genespring output, or output from R and PMA, Cufflinks, RSEM,
+            Examples for normalisation are from R (EDASeq, DESeq2 etc.), Cufflinks, RSEM,
             EDASeq, DESeq, etc...
 
         **Arguments**
             filename (Required, one of loadable_list or filename)
-
                 the filename of the microarray to load.
 
             loadable_list (Required, one of loadable_list or filename)
@@ -82,7 +80,7 @@ class expression(base_expression):
 
                 If a loadable_list:
 
-                This should be the name of the keys used to extract the expresion data
+                This should be the name of the keys used to extract the expression data
 
             err (Optional)
                 Some sort of descriptor for where to get the error data from.
@@ -112,20 +110,16 @@ class expression(base_expression):
         #assert loadable_list or filename, 'You must provide one or other of filename or loadable_list'
 
         if loadable_list:
-            base_expression.__init__(self, loadable_list=loadable_list, expn=expn, **kargs)
+            base_expression.__init__(self, loadable_list=loadable_list, expn=expn, cond_names=cond_names, **kargs)
         elif filename:
             base_expression.__init__(self, filename=filename, expn=expn, format=format, gzip=gzip, **kargs)
         else:
-            genelist.__init__(self)
-
-            self.filename = filename
-            self._conditions = [] # Provide a dummy conditions temporarily
-            self.name = "None"
+            raise AssertionError('Not supported call format for expression() I was expecting at least one of loadable_list of filename')
 
     def __repr__(self):
         return "glbase.expression"
 
-    def __str_helper(self, index):
+    def __str_helper(self, index) -> str:
         item = []
         for key in self.linearData[index]:
             if key == 'conditions':
@@ -138,23 +132,26 @@ class expression(base_expression):
         # Make sure data and err go on the end
         for key in self.linearData[index]:
             if key == 'conditions':
-                linc = str([f'{i:.2f}' for i in self.linearData[index][key]]).replace("'", '')
+                linc = str([f'{i:.1f}' for i in self.linearData[index][key]]).replace("'", '')
                 item.append(f"data: {linc}")
             elif key == 'err':
-                linc = str([f'{i:.2f}' for i in self.linearData[index][key]]).replace("'", '')
-                item.append(f"error: Data has standard error data avaiable")
+                #linc = str([f'{i:.1f}' for i in self.linearData[index][key]]).replace("'", '')
+                item.append(f"error: Data has standard error data available")
 
         item = ', '.join(item)
         return f"{index}: {item}"
 
-    def __str__(self):
+    def __str__(self) -> str:
         """
         (Override)
         give a sensible print out.
         """
         if len(self.linearData) > config.NUM_ITEMS_TO_PRINT:
             out = []
-            # welcome to perl
+
+            conds = ', '.join(self._conditions)
+            out.append(f'Conditions: {conds}')
+
             for index in range(config.NUM_ITEMS_TO_PRINT):
                 out.append(self.__str_helper(index))
 
@@ -210,22 +207,14 @@ class expression(base_expression):
             self.network = network(self)
             return self.network
 
-        elif name == "svd":
-            return self.get_svd()
-
         elif name == "pca":
-            return self.get_pca()
+            from .manifold_pca import manifold_pca
+            self.pca = manifold_pca(parent=self)
+            return self.pca
 
         elif name == "stats":
             self.stats = stats(self)
             return self.stats
-
-        elif name == "mdsquish":
-            assert config.NETWORKX_AVAIL, "Asking for mdsquish but networkx is not available"
-            assert config.PYDOT_AVAIL, "Asking for a mdsquish object but pydot is not available"
-            assert config.PYGRAPHVIZ_AVAIL, "Asking for a network object but pygraphviz is not available"
-            self.mdsquish = mdsquish(self)
-            return self.mdsquish
 
         elif name == "som":
             assert config.SKLEARN_AVAIL, "Asking for som but sklearn not available"
@@ -239,7 +228,7 @@ class expression(base_expression):
             return self.somde
 
         elif name == 'mds':
-            assert config.SKLEARN_AVAIL, "Asking for som but sklearn not available"
+            assert config.SKLEARN_AVAIL, "Asking for mds but sklearn not available"
             from .manifold_mds import manifold_mds
             self.mds = manifold_mds(parent=self, name=self.name)
             return self.mds
@@ -256,100 +245,11 @@ class expression(base_expression):
             self.umap = manifold_umap(parent=self, name=self.name)
             return self.umap
 
-        elif name == "bayes":
-            assert config.NETWORKX_AVAIL, "Asking for a bayes object but networkx/graphviz is not available"
-            assert config.PYDOT_AVAIL, "Asking for a bayes object but pydot is not available"
-            assert config.PYGRAPHVIZ_AVAIL, "Asking for a network object but pygraphviz is not available"
-            self.bayes = bayes(self)
-            return self.bayes
-
-        elif name == 'learning':
-            assert config.SKLEARN_AVAIL, "Asking for som but sklearn not available"
-            self.learning = learning(self)
-            return self.learning
-
         raise AttributeError("'%s' object has no attribute '%s'" % (self.__repr__(), name))
 
-    def get_pca(self, rowwise=False, label_key=None, **kargs):
-        """
-        **Purpose**
-            Get the pca object for this expression data. For performing principal
-            component analysis (PCA) on the expression data set.
-
-            A typical workflow for PCA of expression data would go something like:
-
-            expn = expression(filename="...", ...)
-            pca = expn.get_pca()
-            print pca.max() # maximum number of PCs.
-            pca.loading(filename="...") # PC loading bar chart.
-            pca.plot(1,2, filename="...") # PC
-
-        **Arguments**
-            whiten (Optional, default=False)
-                'Normalise' the data. Each feature is divided by its standard deviation
-                across all observations to give it unit variance
-
-            mean_subtraction (Optional, default=False)
-                subtract the mean from the matrix.
-
-            rowwise (Optional, default=False)
-                Perform PCA on the rows (probably genes), instead of on the conditions (the default)
-
-            label_key (Optional, Required if rowwise=True)
-                The key to use in the genelist to use as a label on plots, etc.
-
-                Ignored if rowwise=False
-
-        **Returns**
-            A 'pca' object.
-            See the documentation for pca for more details.
-
-            You can get the pca object again in expn.pca
-        """
-        # This is currently hidden:
-        self.__pca = manifold_pca(self, rowwise=rowwise, label_key=label_key, **kargs)
-        return self.__pca
-
-    def get_svd(self, rowwise=False, label_key=None, **kargs):
-        """
-        **Purpose**
-            Get the svd object for this expression data. For performing principal
-            component analysis (PCA/SVD) on the expression data set.
-
-            A typical workflow for PCA of expression data would go something like:
-
-            expn = expression(filename="...", ...)
-            svd = expn.get_svd()
-            print svd.max() # maximum number of PCs.
-            svd.loading(filename="...") # PC loading bar chart.
-            svd.plot(1,2, filename="...") # PC
-
-        **Arguments**
-            whiten (Optional, default=False)
-                'Normalise' the data. Each feature is divided by its standard deviation
-                across all observations to give it unit variance
-
-            mean_subtraction (Optional, default=False)
-                subtract the mean from the matrix.
-
-            rowwise (Optional, default=False)
-                Perform svd on the rows (probably genes), instead of on the conditions (the default)
-
-            label_key (Optional, Required if rowwise=True)
-                The key to use in the genelist to use as a label on plots, etc.
-
-                Ignored if rowwise=False
-
-        **Returns**
-            A 'svd' object.
-            See the documentation for svd for more details.
-
-            You can get the svd object again in expn.svd
-        """
-        self.svd = manifold_svd(self, rowwise=rowwise, label_key=label_key, **kargs)
-        return self.svd
-
-    def sort_sum_expression(self, selected_conditions=None):
+    def sort_sum_expression(self,
+                            selected_conditions=None
+                            ) -> None:
         """
         sort by the sum of conditions
 
@@ -370,9 +270,9 @@ class expression(base_expression):
         else:
             self.linearData = sorted(self.linearData, key=lambda x: sum(x["conditions"]))
         self._optimiseData()
-        return True
+        return None
 
-    def sort_column_sum_expression(self):
+    def sort_column_sum_expression(self) -> None:
         """
         sort the conditions, left to right based on the sum of the column expression
 
@@ -409,9 +309,11 @@ class expression(base_expression):
         self.numpy_array_all_data = numpy.array(newtab).T
         self._load_numpy_back_into_linearData() # _conditions must be up to date
         self._optimiseData()
-        return True
+        return None
 
-    def multi_sort(self, keys):
+    def multi_sort(self,
+                   keys:Iterable,
+                   ) -> None:
         """
         **Purpose**
             Sort a genelist using multiple keys.
@@ -447,9 +349,11 @@ class expression(base_expression):
 
         self.linearData = sorted(self.linearData, key=functools.cmp_to_key(comparer))
         self._optimiseData()
-        return True
+        return None
 
-    def sort_conditions(self, reverse=False):
+    def sort_conditions(self,
+                        reverse:bool = False
+                        ) -> None:
         """
         **Purpose**
             Sort the Condition Names
@@ -481,60 +385,11 @@ class expression(base_expression):
         self._optimiseData()
         return None
 
-    def sort_by_expression(self, key:str=None, value:str=None):
-        '''
-        **Purpose**
-            Sort the conditions by a gene expression value.
-
-            TODO: This is kind of slow...
-
-        **Arguments**
-            key (Required)
-                key to mach the gene name in
-
-            value (Required)
-                value to match
-
-        **Returns**
-            A new sorted expression object
-
-        '''
-        assert key, 'key not specified'
-        assert value, 'value not specified'
-        assert key in self.keys(), f'{key} not found in this expression object'
-
-        # check the key/value pair is a match;
-        assert value in self.qkeyfind[key], f'{value} not found in key {key}'
-
-        idx = self.qkeyfind[key][value]
-
-        assert len(idx) == 1, f'Found more than one match for {key} = {value}'
-
-        gene_row = self.linearData[idx[0]]
-
-        order = dict(zip(self.getConditionNames(), gene_row['conditions']))
-
-        sorted_conds = list(sorted(order, key=order.get))
-
-        ret = self.sliceConditions(sorted_conds, _silent=True)
-
-        config.log.info(f'Sorted conditions by {key}: {value}')
-        return ret
-
-    def findGene(self, **kargs):
-        """
-        Deprecated method
-        """
-        raise AssertioError("findGene() is deprecated, see getRowsByKey()")
-
     # ----------- overrides/extensions ---------------------------------
 
-    def getGenomeName(self):
-        if not self.genome:
-            return "Genome not bound"
-        return self.genome.getName()
-
-    def getColumns(self, return_keys=None, strip_expn=False):
+    def getColumns(self,
+                   return_keys=None,
+                   strip_expn: bool = False):
         """
         **Purpose**
             return a new expression only containing the columns specified in return_keys (a list)
@@ -558,7 +413,7 @@ class expression(base_expression):
         for k in return_keys:
             if k not in list(self.keys()):
                 not_found.append(k)
-        assert False not in [k in list(self.keys()) for k in return_keys], "key(s): '%s' not found" % (', '.join(not_found),)
+        assert all(k in self.keys() for k in return_keys), f"key(s): {', '.join(not_found)} not found"
         assert len(return_keys) == len(set(return_keys)), 'return_keys list is not unique'
 
         if strip_expn:
@@ -573,14 +428,11 @@ class expression(base_expression):
                 return_keys.append("err")
 
         for item in self.linearData:
-            newd = {} # Could be done with dict comprehension.
-            for key in return_keys:
-                newd[key] = item[key] # This is wrong? It will give a view?
-
+            newd = {key: copy.deepcopy(item[key]) for key in return_keys} # Could be done with dict comprehension.
             newl.linearData.append(newd)
         newl._optimiseData()
 
-        config.log.info("getColumns: got only the columns: %s" % (", ".join(return_keys),))
+        config.log.info("getColumns: got only the columns: {}".format((", ".join(return_keys),)))
         return newl
 
     def strip_errs(self):
@@ -604,6 +456,7 @@ class expression(base_expression):
 
         for item in self.linearData:
             del item["err"]
+
         self._optimiseData() # I think this does nothing at the moment, but just in case I ever fix err key handling
         return None
 
@@ -647,9 +500,9 @@ class expression(base_expression):
         return newgl
 
     def sliceConditions(self,
-        conditions:Iterable=None,
-        _silent=False,
-        **kargs):
+        conditions:Iterable = None,
+        _silent:bool = False,
+        ):
         """
         **Purpose**
 
@@ -707,6 +560,7 @@ class expression(base_expression):
         newgl._optimiseData()
 
         if not _silent: config.log.info("sliceConditions: sliced for %s conditions" % (len(newgl[0]["conditions"]),))
+
         return newgl
 
     def getDataForCondition(self, condition_name):
@@ -753,21 +607,6 @@ class expression(base_expression):
         self.numpy_array_all_data = scipy.cluster.vq.whiten(self.numpy_array_all_data)
         self._load_numpy_back_into_linearData()
 
-    def convert_to_Z_score(self, row_wise_variance=True):
-        """
-        **Purpose**
-            Convert the expression to a row-wise Z-score
-
-            This is an IN PLACE function
-
-        **Arguments**
-            row_wise_variance (Optional, default=True)
-                use a row_wise Z-score. If False then use the variance from all genes/rows
-                on the expression object
-        """
-        config.log.warning('Deprecation: Please use row_Z() method')
-        self.row_Z(row_wise_variance=row_wise_variance)
-
     def row_Z(self, row_wise_variance=True):
         """
         **Purpose**
@@ -790,7 +629,7 @@ class expression(base_expression):
         self._load_numpy_back_into_linearData() # calls _optimseData()
 
     def column_Z(self, col_wise_variance=True):
-        '''
+        """
         **Purpose**
             Perform column Z-score conversion
 
@@ -803,7 +642,7 @@ class expression(base_expression):
 
                 If set to False use the entire array
 
-        '''
+        """
         expn = self.numpy_array_all_data
         m = numpy.mean(expn, axis=0)
         s = numpy.std(expn, axis=0) if col_wise_variance else numpy.std(expn)
@@ -825,22 +664,6 @@ class expression(base_expression):
         rng = maxs - mins
 
         self.numpy_array_all_data = (self.numpy_array_all_data - mins) / rng
-        self._load_numpy_back_into_linearData()
-
-    def normalize_columns(self):
-        """
-        **Purpose**
-            column based normalization of data
-
-        **Returns**
-            None
-            THIS IS AN IN-PLACE CONVERSION
-        """
-        mins = numpy.min(self.numpy_array_all_data, axis=0)
-        maxs = numpy.max(self.numpy_array_all_data, axis=0)
-        rng = maxs - mins
-
-        self.numpy_array_all_data = 1.0 - (((1.0 - -1.0) * (maxs - self.numpy_array_all_data)) / rng)
         self._load_numpy_back_into_linearData()
 
     def normalize_rows(self):
@@ -872,7 +695,11 @@ class expression(base_expression):
         self._load_numpy_back_into_linearData()
         return None
 
-    def digitize(self, number_of_steps, min=None, max=None):
+    def digitize(self,
+                 number_of_steps:int,
+                 min:float = None,
+                 max:float = None
+                 ) -> None:
         """
         **purpose**
             Digitize the data into the supplied <number_of_steps>.
@@ -896,7 +723,7 @@ class expression(base_expression):
 
         self._load_numpy_back_into_linearData()
 
-    def coerce(self, new_type):
+    def coerce(self, new_type) -> None:
         """
         **Purpose**
             Semi-internal/obscure function. Coerces the data in condition into
@@ -924,7 +751,7 @@ class expression(base_expression):
         row_label_key:str ="name",
         row_color_threshold=None,
         optimal_ordering=True,
-        dpi:int =300,
+        dpi:int = 300,
         _draw_supplied_cell_labels=None,
         **kargs):
         """
@@ -1363,8 +1190,6 @@ class expression(base_expression):
         **Returns**
             A new expression object containing mean-ed values for each set of replicates.
         """
-        newe = []
-        all_conds = self._conditions
         done = set([])
         pearson_vals = []
 
@@ -1534,133 +1359,6 @@ class expression(base_expression):
         config.log.info("mean_replicates: Started with %s conditions, ended with %s" % (len(self._conditions), len(newgl[0]["conditions"])))
         return newgl
 
-    def add_fc_key(self, key="fc", cond1=None, cond2=None, log=2, pad=1.0E-06, and_err=False, **kargs):
-        """
-        **Purpose**
-            Add in a fold-change key for the fold change from cond1 to cond2.
-
-            Note that it will pad the values by 1.0E-08 to avoid divide by zero errors.
-
-            You can change this value with the 'pad' argument if it is too large/small
-
-        **Arguments**
-            key (Optional, default="fc")
-                The key name to load the fold-change value into
-
-            cond1 (Required)
-                condition name 1
-
-            cond2 (Required)
-                condition name 2
-
-            pad (Optional, default=1.0E-06)
-                The amount to pad the divisor so as to avoid divide by zero errors and
-                overflow errors.
-
-            log (Optional, default=2)
-                By default fold-changes are log2 transformed. This means a fold-change of
-                2.0 becomes 1.0 and no change is no 0.0. Set this to None to disable this
-                behaviour
-
-            and_err (Optional, default=False)
-                and estimate the err and load into a key name as specified by and_err.
-                Note that your expression object must have an 'err' key to estimate the error.
-                Also, expresion objects can't hold assymetric error bars. Hence the minimum value
-                will be taken. Now, that may sound a bit odd, but as fold-changes are commonly
-                log transformed taking the maximum value will overestimate the error, whilst the min
-                value will show an accurate 'upward' error bar and a somewhat inaccurate downward error
-                bar.
-
-        **Returns**
-            A new expression object containing the <fc> key.
-        """
-        assert cond1, "add_fc_key: you must specify a name for condition1"
-        assert cond1 in self._conditions, "add_fc_key: appears '%s' not in this expression-object" % cond1
-        assert cond2, "add_fc_key: you must specify a name for condition1"
-        assert cond2 in self._conditions, "add_fc_key: appears '%s' not in this expression-object" % cond2
-        if and_err:
-            assert "err" in self.linearData[0], "add_fc_key: 'err' key not found in this genelist"
-
-        newl = self.deepcopy() # full copy
-
-        c1i = self._conditions.index(cond1)
-        c2i = self._conditions.index(cond2)
-
-        for item in newl:
-            c1v = item["conditions"][c1i]+pad
-            c2v = item["conditions"][c2i]+pad
-            try:
-                item[key] = self.__fold_change(item["conditions"][c1i]+pad, item["conditions"][c2i]+pad, log=log)
-            except OverflowError as DivByZeroError:
-                if c2v > c1v:
-                    config.log.error("(%.2f/%.2f) failed" % (c2v, c1v))
-                else:
-                    config.log.error("(%.2f/%.2f) failed" % (c1v, c2v))
-                raise Exception("add_fc_key: encountered an error, possibly the pad value '%s' is too small, or you need to log transform the data as you are getting an Infinity result" % pad)
-
-            if and_err: # If it got here then the above try probably passed.
-                expn_lo_err = item["conditions"][c2i] - item["err"][c2i] + pad
-                expn_base = item["conditions"][c1i] + pad # I ignore any potential error here.
-                expn_hi_err = item["conditions"][c2i] + item["err"][c2i] + pad
-                up = abs(item[key] - (self.__fold_change(expn_base, expn_lo_err, log=log)))
-                dn = abs(item[key] - self.__fold_change(expn_base, expn_hi_err, log=log))
-                item[and_err] = min(up,dn)
-                #print item["name"]
-                #print item["conditions"]
-                #print item["err"]
-                #print expn_lo_err, expn_base, expn_hi_err, up, dn, item[key]
-
-        newl._optimiseData()
-        config.log.info("add_fc_key: Added fold-change key '%s'" % key)
-        return newl
-
-    def filter_by_fc(self, fckey=None, direction="any", value=2.0, **kargs):
-        """
-        **Purpose**
-            Filter data which passes some sort of fold-change, defined in a previous key generated
-            by add_fc_key()
-
-        **Arguments**
-            fckey (Required)
-                The name of the fc_key to use, previously generated by add_fc_key()
-
-            direction (Optional, default="any", values=["up", "down", "dn", "any"])
-                The direction of change. "up" is +value, "down"/"dn" is -value and "any" is
-                either +value or -value.
-
-            value (Optional, default=2.0)
-                The value of change required to pass the test.
-                comparisons are evaluated as >= (i.e. greater than or equal to)
-
-        **Returns**
-            A new expression-object containing only the items that pass.
-        """
-        assert fckey, "filter_by_fc: 'fckey' argument is required"
-        assert fckey in self.linearData[0], "filter_by_fc: '%s' not found in this expression object" % fckey
-        assert direction in ("up", "down", "dn", "any"), "filter_by_fc(): direction argument '%s' not recognised" % direction
-
-        new_expn = []
-
-        for item in self.linearData:
-            if direction == "up":
-                if item[fckey] >= value:
-                    new_expn.append(item)
-
-            elif direction in ("down", "dn"):
-                if item[fckey] <= -value:
-                    new_expn.append(item)
-
-            elif direction == "any":
-                if item[fckey] >= value or item[fckey] <= -value:
-                    new_expn.append(item)
-
-        ret = expression(loadable_list=new_expn, cond_names=self._conditions)
-
-        rep_d = {"up": "+", "dn": "-", "down": "-", "any": "+\-"}
-
-        config.log.info("filter_by_fc: Filtered expression by fold-change '%s' %s%s, found: %s" % (fckey, rep_d[direction], value, len(ret)))
-        return ret
-
     def filter_low_expressed(self, min_expression, number_of_conditions):
         """
         **Purpose**
@@ -1728,7 +1426,7 @@ class expression(base_expression):
         assert len(newl) > 0, "filter_by_mean_expression: The number of genes passing the filter was zero!"
         newl._optimiseData()
         config.log.info("filter_by_mean_expression: removed %s items, list now %s items long" % (len(self) - len(newl), len(newl)))
-        return(newl)
+        return newl
 
     def filter_high_expressed(self, max_expression, number_of_conditions):
         """
@@ -1792,53 +1490,15 @@ class expression(base_expression):
                 newl.linearData.append(row)
         newl._optimiseData()
         config.log.info("filter_by_expression: %s items >= %s in '%s'" % (len(newl), minimum_expression, condition_name))
-        return(newl)
+        return newl
 
-    def filter_conditions_by_threshold(self, genes, key, threshold, **kargs):
-        """
-        **Purpose**
-            filter out conditions based on a threshold test for
-            a list of genes.
-
-            One useage might be to remove all conditions not expressing some set of
-            housekeeping genes:
-
-            newe = expn.filter_conditions_by_threshold(["GAPDH", "ACTB", "EEF1A1"], "name", 1)
-
-        **Arguments**
-            genes (Required)
-                a List of genes (or rows) to test,
-
-            key (Required)
-                key in the genelist to use to find the genes
-
-            threshold (Required)
-                all genes specified in genes must be > than this threshold.
-
-        **Returns**
-            A new expression object, with the conditions that failed removed.
-
-        """
-        cond_names = self.getConditionNames()
-
-        cell_expressing = []
-        genes_to_test = genes
-
-        # I should get all the genes here, then just iterate through the genes, in case there are duplicate.s
-
-        for g in genes_to_test:
-            this_gene = e.getRowsByKey(key=key, values=g)[0] # what if more?
-            for i, n in enumerate(cond_names):
-                if this_gene["conditions"][i] >= threshold[g]:
-                    cell_expressing.append(n)
-
-        cell_expressing = list(set(cell_expressing))
-
-        e = e.sliceConditions(cell_expressing)
-
-        return(newe)
-
-    def filter_by_value(self, value, absolute=False, **kargs):
+    def filter_by_value(self,
+                        key:str = None,
+                        evaluator = None,
+                        value = None,
+                        absolute:bool = None,
+                        **kargs
+                        ):
         """
         **Purpose**
             Keep only items in <condition_name> with >= value
@@ -1926,21 +1586,21 @@ class expression(base_expression):
 
         newl._optimiseData()
         config.log.info("filter_by_CV: removed %s items, list now %s items long" % (len(self) - len(newl), len(newl)))
-        return(newl)
+        return newl
 
-    def bracket(self, min, max):
+    def bracket(self, vmin, vmax):
         """
         **Purpose**
             force the data to span only min and max:
 
             for each_value:
-                if each_value > max:
-                    each_value = max
-                elif each_value <min:
-                    each_value = min
+                if each_value > vmax:
+                    each_value = vmax
+                elif each_value < vmin:
+                    each_value = vmin
 
         **Arguments**
-            min, max (Required)
+            vmin, vmax (Required)
                 minimum and maximum values
 
         **Returns**
@@ -1952,19 +1612,19 @@ class expression(base_expression):
         for item in newl:
             newc = []
             for c in item['conditions']:
-                if c > max:
-                    newc.append(max)
-                elif c < min:
-                    newc.append(min)
+                if c > vmax:
+                    newc.append(vmax)
+                elif c < vmin:
+                    newc.append(vmin)
                 else:
                     newc.append(c)
             item['conditions'] = newc
         newl._optimiseData()
-        return(newl)
+        return newl
 
     def draw_cumulative_CV(self, filename, pad=0.1, label_genes=None, label_genes_key=None,
         label_fontsize=7, **kargs):
-        '''
+        """
         **Purpose**
             Draw a cumulative CV plot for all genes (rows) in the expression object.
 
@@ -1983,7 +1643,7 @@ class expression(base_expression):
 
             label_fontsize (Optional, default=7)
                 Font size for the labels
-        '''
+        """
         assert filename, "no filename specified"
 
         if label_genes_key:
@@ -2009,12 +1669,12 @@ class expression(base_expression):
 
         self.draw.do_common_args(ax, **kargs)
         realfilename = self.draw.savefigure(fig, filename)
-        config.log.info("draw_cumulative_CV: Saved '%s'" % (realfilename))
-        return(None)
+        config.log.info(f"draw_cumulative_CV: Saved '{realfilename}'")
+        return None
 
     def draw_scatter_CV(self, filename, pad=0.1, label_genes=None, label_genes_key=None,
         label_fontsize=7, **kargs):
-        '''
+        """
         **Purpose**
             Draw a scatter CV plot for all genes in the expression object.
 
@@ -2041,7 +1701,7 @@ class expression(base_expression):
                 You usually calculate CV on the raw (un transofrmed data)
                 Hence, when displaying it is easier to comprehend if the X axis (mean expression)
                 is log2 transformed
-        '''
+        """
         assert filename, "no filename specified"
         if 'logx' not in kargs:
             kargs['logx'] = 2 # Use the do_common_args system for clean overrides
@@ -2078,8 +1738,15 @@ class expression(base_expression):
         config.log.info("draw_scatter_CV: Saved '%s'" % (realfilename))
         return None
 
-    def scatter(self, x_condition_name, y_condition_name, filename=None, genelist=None, key=None,
-        label=False, label_fontsize=6, **kargs):
+    def scatter(self,
+                x_condition_name: str,
+                y_condition_name: str,
+                filename:str = None,
+                genelist=None,
+                key:str = None,
+                label:str = False,
+                label_fontsize=6,
+                **kargs):
         """
         **Purpose**
             draw an X/Y dot plot or scatter plot, get R^2 correlation etc.
@@ -2113,6 +1780,7 @@ class expression(base_expression):
                 r = R (Correlation coefficient)
                 r2 = R^2.
                 pearson = Pearson
+                spearman = Spearman
 
                 You need to also set do_best_fit_line=True for this to work
 
@@ -2157,16 +1825,15 @@ class expression(base_expression):
         else:
             real_filename = self.draw.nice_scatter(x_data, y_data, filename, **kargs)
 
-
         config.log.info(f"scatter: Saved '{real_filename}'")
         return True
 
     def boxplot(self,
-        filename=None,
+        filename:str,
         showfliers=True,
         whis=1.5,
         showmeans=False,
-        **kargs):
+        **kargs) -> str:
         """
         **Purpose**
 
@@ -2222,14 +1889,14 @@ class expression(base_expression):
             showfliers=showfliers,
             **kargs)
 
-        config.log.info("boxplot: Saved %s" % actual_filename)
+        config.log.info(f"boxplot: Saved {actual_filename}")
         return actual_filename
 
     def boxplots_vertical(self,
-        filename=None,
+        filename: str,
         cond_order=None,
-        box_colors='lightgrey',
-        vert_sizer=0.022,
+        box_colors: str ='lightgrey',
+        vert_sizer: float = 0.022,
         p_values=None,
         stats_baseline=None,
         stats_test=None,
@@ -2241,7 +1908,7 @@ class expression(base_expression):
             Draw cute vertical boxplots. These can be preferable to the horizontal
             boxplots as they have more space for labels. The disadvantage is that
             they can only realistically present about 20 samples before the flow off
-            the top of the figure. Also they tend to overemphasise vertical
+            the top of the figure. Also they tend to overemphasise horizontal
             changes.
 
             Nonetheless, they have their place. This implementation is also useful
@@ -2289,7 +1956,7 @@ class expression(base_expression):
                 used for up-regulated. e.g. : "blue|red"
 
         **Returns**
-            None
+            List of p-values
         """
         from statsmodels.stats.multitest import multipletests
         assert stats_test in (None, 'ttest_ind', 'welch', 'mannwhitneyu'), f'stats_test {stats_test} not found'
@@ -2357,7 +2024,10 @@ class expression(base_expression):
         config.log.info(f"boxplots_vertical: Saved '{real_filename}'")
         return p_values
 
-    def violinplot(self, filename=None, beans=False, **kargs):
+    def violinplot(self,
+                   filename: str,
+                   beans: bool = False,
+                   **kargs) -> str:
         """
         **Purpose**
 
@@ -2421,9 +2091,11 @@ class expression(base_expression):
         self.draw.do_common_args(ax, **kargs)
         realfilename = self.draw.savefigure(fig, filename)
         config.log.info("multi_line: Saved '%s' with alpha=%.5f" % (realfilename, alpha))
-        return(None)
+        return None
 
-    def log(self, base=math.e, pad=0.00001):
+    def log(self,
+            base: float = math.e,
+            pad: float = 0.1) -> None:
         """
         **Purpose**
             log transform the data
@@ -2452,14 +2124,15 @@ class expression(base_expression):
         for item in self:
             item["conditions"] = [math.log(v+pad, do_log) for v in item["conditions"]]
         self._optimiseData()
-        return(None)
+        return None
 
-    def unlog(self, base=None, adjuster=0.00001):
+    def unlog(self, base=None,
+              adjuster: float = 0.1) -> None:
         """
         **Purpose**
             return the raw data to the unlogged form. YOU MUST PROVIDE THE CORRECT BASE
 
-            NOTE: THis is one of the few IN-PLACE glbase commands.
+            NOTE: This is an IN-PLACE glbase command.
 
             Also note that continual repeated log() unlog() will cause the data to 'drift' away from its
             actual values.
@@ -2474,9 +2147,10 @@ class expression(base_expression):
         for item in self:
             item["conditions"] = [base**(v+adjuster) for v in item["conditions"]]
         self._optimiseData()
-        return(None)
+        return None
 
-    def mult(self, number=None):
+    def mult(self,
+             number=None) -> None:
         """
         **Purpose**
             multiply the data by some number
@@ -2484,7 +2158,7 @@ class expression(base_expression):
             This method came about as I had a reason to multiply RNA-seq data to get it above zero
             Particularly concerning the TPM measure.
 
-            NOTE: This is one of the few IN-PLACE glbase commands.
+            NOTE: This is an IN-PLACE glbase command.
 
         **Arguments**
             number (Required)
@@ -2519,9 +2193,9 @@ class expression(base_expression):
         for item in self.linearData:
             item["conditions"] = [v+number for v in item["conditions"]]
         self._optimiseData()
-        return(None)
+        return None
 
-    def abssub(self, number=None):
+    def abssub(self, number=None) -> None:
         """
         **Purpose**
             subtract number from all of the expression data, moving the value towards 0 with a limit of 0.
@@ -2554,18 +2228,19 @@ class expression(base_expression):
             newcond = []
             for expression_value in item["conditions"]:
                 if expression_value >= 0:
-                    expression_value -= number
-                    expression_value = max(expression_value, 0)
+                    expression_value = max(expression_value - number, 0)
 
                 elif expression_value <= 0:
-                    expression_value += number
-                    expression_value = min(expression_value, 0)
-                newcond.append(expression_value)
-            item["conditions"] = newcond
-        self._optimiseData()
-        return(None)
+                    expression_value = min(expression_value + number, 0)
 
-    def sub(self, number=None):
+                newcond.append(expression_value)
+
+            item["conditions"] = newcond
+
+        self._optimiseData()
+        return None
+
+    def sub(self, number=None) -> None:
         """
         **Purpose**
             subtract number from all of the expression data.
@@ -2585,7 +2260,7 @@ class expression(base_expression):
             newcond = [i-number for i in item["conditions"]]
             item["conditions"] = newcond
         self._optimiseData()
-        return(None)
+        return None
 
     def __log_transform_data(self, serialisedArrayDataList=None, log=math.e):
         """
@@ -2609,7 +2284,7 @@ class expression(base_expression):
             do_log = False
 
         if not do_log:
-            return(serialisedArrayDataList)
+            return serialisedArrayDataList
 
         data = []
         for set in serialisedArrayDataList:
@@ -2620,146 +2295,9 @@ class expression(base_expression):
                 else:
                     row.append(math.log(item, do_log))
             data.append(row)
-        return(data)
+        return data
 
-    def drawCurves(self, filename=None, **kargs):
-        """
-        **Purpose**
-
-        draw a bell-curve diagram of the expression-data expression.
-
-        **Arguments**
-
-            filename (Required)
-                filename of the resulting
-
-            window
-                size of window for moving average
-
-            modifier
-                undocumented fudge for float based arrays.
-
-            xlimits
-                a tuple of the form: (minimum_x, maximum_y)
-
-            log (True|False of 2..n for log2, log10)
-                log the y axis (defaults to e)
-                send an integer for the base, e.g. for log10
-
-                log=10
-
-                for log2
-
-                log=2
-
-                for mathematical constant e
-
-                log=True
-                log="e"
-
-                Data points that are 0.0 will be trimmed from the data.
-                This means the number of samples plotted may not
-                be the same as the number of points in the microarray
-                data.
-
-            cumulative (True|False, default False)
-
-                draw cumulative curves.
-
-            verbose (True|False), default=False
-                print out the means and standard deviations.
-
-        **Result**
-
-        saves an image to 'filename'
-        returns the actual filename (the filename may be modified
-        depending upon the current display driver)
-
-        """
-        assert filename, "no filename given"
-
-        window_size = 200
-        simple_args = ["filename", "window", "modifier"]
-        xlimits = None
-        do_log = False
-        extra_args = {}
-        data = self.serialisedArrayDataList
-
-        for k in kargs:
-            if k == "log":
-                data = self.__log_transform_data(self.serialisedArrayDataList, log=kargs["log"])
-            if k == "filename":
-                filename = kargs[k]
-            if k == "window":
-                window_size = kargs[k]
-            if k == "modifier": # undocumented fudge for flat arrays.
-                binner_modifier = kargs[k]
-            if k == "xlimits": # requires a tuple.
-                xlimits = kargs[k]
-            if k == "cumulative":
-                extra_args["cumulative"] = kargs["cumulative"]
-
-        # normalise data, for each condition.
-        fig = self.draw.getfigure(**kargs)
-        ax = fig.add_subplot(111)
-
-        if "verbose" in kargs and kargs["verbose"]:
-            print("name\tmean\tstd")
-
-        for i, c in enumerate(self.getConditionNames()):
-            ax.hist(data[i], bins=window_size, histtype="step", label=c, **extra_args)
-            m = mean(data[i])
-            d = std(data[i])
-            ax.axvline(x=m, color="red")
-            ax.axvline(x=m-d, color='grey', ls=":")
-            ax.axvline(x=m+d, color='grey', ls=":")
-            if "verbose" in kargs and kargs["verbose"]:
-                print("%s\t%.2f\t%.2f" % (c, m, d))
-
-        if xlimits:
-            ax.xlim(xlimits)
-        ax.legend()
-
-        real_filename = self.draw.savefigure(fig, filename)
-        config.log.info("curves: Saved '%s'" % filename)
-        return(True)
-
-    def getDataByCriteria(self, **kargs):
-        """
-        **Purpose**
-            used to test for fold_up, sig_up, etc...
-
-            function can be any helper_function, which uses data[] as it's set for each item.
-            function must accept these arguments: (data[], conditionNames)
-            data is a dict of the form {"con_name1": value, "con_name2": value ...}
-        """
-        function = None
-        normal = None
-        for k in kargs:
-            if k == "function":
-                function = kargs[k]
-            elif k == "normal":
-                normal = kargs[k]
-
-        if not function:
-            config.log.error("Criteria function unavailable.")
-            return(False)
-
-        newl = self.deepcopy()
-        newl.linearData = []
-
-        conNames = self.getConditionNames()
-        for item in self:
-            data = item["conditions"]
-            # package as a dict:
-            dd = {name: data[index] for index, name in enumerate(conNames)}
-            if function(dd, conNames, normal, **kargs): # pass on other kargs
-                newl.linearData.append(deepcopy(item))
-
-        newl._optimiseData()
-        return(newl)
-
-    def _insertCondition(self, condition_name, condition_data, range_bind=None, **kargs):
+    def _insertCondition(self, condition_name, condition_data, range_bind=None):
         """
         (Internal)
         candidate for reveal?
@@ -2771,7 +2309,8 @@ class expression(base_expression):
         min_data = min(condition_data)
         if len(condition_data) != len(self):
             config.log.error("Insertion of array data, wrongly sized")
-            return(False)
+            return False
+
         for index, item in enumerate(self):
             if range_bind:
                 toAdd = (float((condition_data[index] - min_data)) / max_data)
@@ -2779,147 +2318,15 @@ class expression(base_expression):
             else:
                 toAdd = condition_data[index]
             item["conditions"].append(toAdd)
+
         self._optimiseData()
-        return(True)
+        return True
 
-    def drawBarChart(self, gene_symbols=None, filename=None, key=None, labels=None,
-        errs_are_absolute=False, error_keys=None, fake_entries=True, **kargs):
-        """
-        **Purpose**
-
-            Draw barcharts of the individual genes or a (more likely) list of genes.
-            I will use these symbols and collect every matching entry in the expression-data
-            and will draw a horizontal bar-chart
-
-            You probably want barh_single_item() in preference over this (old) method
-
-        **Arguments**
-
-            gene_symbols (Required)
-                a list or single item that I can find in the expression data.
-
-            filename (Required)
-                the filename to save the image to.
-
-            key (Optional, default="name"|"symbol")
-                The key to match the gene_symbols in.
-                Ususally you will mean either name, gene symbol, or enst or equivalent
-                annotation
-
-            labels (Optional, default=<the same as 'key' argument, above>)
-                specify an optional key to use for the actual labels on the chart
-                If left unspecified then the 'key' argument is used for the labels.
-                This allows you to search using 'key' but actually label the items with 'label'
-
-            error_keys (Optional, default=None)
-                If the array data has error values then you can send the key names.
-                The input comes in two forms::
-
-                    error_keys="stderr" # this will use one key that should match the
-                                        # expression data
-
-                    error_keys=["conf_lo", "conf_hi"] # If you have paired keys for
-                    # error values. In this instace conf_lo holds the lower bound confidence
-                    # interval and conf_hi the Higher bound.
-
-            errs_are_absolute (Optional, default=False)
-                If your error bars are absolute then set this to True.
-                What it means is if your expression is (say) 10, and your error is 2.
-                then the error bars will be drawn from 8 -> 12 (ie. the errors are relative
-                to the expression value. If however you are using
-
-            fake_entries (Optional, default=True)
-                If the value you search for (usually a gene name) does not exist in the data
-                then bar_chart will fake an empty entry, and the gene will still show up on the
-                graph even though there is no data in your list. It will be given expression values of
-                0 (actually, a very small float to avoid log errors).
-                Set this to False if you don't want empty values to be placed on the bar_chart
-
-            Other arguments understood by the figure
-                title, xlabel, ylabel
-
-                and 'cols' - where you can send a list of colours for the bars. The list
-                must be as long as the data, or it will throw an error.
-
-        **Example**
-
-            Okay, this is pretty complicated (It's because the expression system has only a rudimentary
-            understanding of error values, I may change this in the future)::
-
-                x = expression(...)
-
-                # I don't have any error values
-                x.bar_chart(filename="meh1.png", gene_symbols=["Nanog", "Sox2", "Sox17", "Stat3"],
-                    key="name")
-
-                # My errors are confidence intervals relative to the expression value
-                x.bar_chart(filename="meh2.png", gene_symbols=["Nanog", "Sox2", "Sox17", "Stat3"],
-                    key="name", error_keys=["conf_lo", "conf_hi"], errors_are_absolute=True)
-
-                # My errors are standard errors (or equivalent) and are symmetric around the mean
-                x.bar_chart(filename="meh3.png", gene_symbols=["Nanog", "Sox2", "Sox17", "Stat3"],
-                    key="name", error_keys="stderr")
-
-        **Returns**
-
-            A saved image in filename and None
-
-        """
-        assert filename, "no filename specified"
-        assert gene_symbols, "no gene_symbols specified"
-        if "cols" in kargs:
-            assert len(kargs["cols"]) == len(self.linearData[0]["conditions"]), "the colour array is not the same length as the array data!"
-
-        if not key:
-            if "name" in self:
-                key = "name"
-            else:
-                if "symbol" not in self:
-                    key = "symbol"
-                else:
-                    raise AssertionError("No suitable key found")
-
-        if not labels:
-            labels = key
-
-        if not isinstance(gene_symbols, list):
-            gene_symbols = [gene_symbols]
-
-        empty_array = [0.0001 for x in self._conditions]
-        fake_entry = {"conditions": empty_array, "loc": location(loc="chr1:1000-1000")}
-        # work out the error keys:
-        if error_keys:
-            if isinstance(error_keys, list): # load kargs for draw.bar_chart()
-                kargs["err_up"] = error_keys[0]
-                kargs["err_dn"] = error_keys[1]
-                fake_entry = {"conditions": empty_array, error_keys[0]: empty_array, error_keys[1]: empty_array, "loc": location(loc="chr1:1000-1000")}
-            else: # assume string
-                kargs["err"] = error_keys
-                fake_entry = {"conditions": empty_array, error_keys: empty_array, "loc": location(loc="chr1:1000-1000")}
-
-        subset = []
-        for g in gene_symbols:
-            nl = self._findDataByKeyGreedy(key, g)
-            if nl:
-                subset += nl
-            else:
-                new = fake_entry.copy()
-                new.update({key: "%s (not detected)" % g, labels: "%s (not detected)" % g}) # I want to signify that these are empty
-                subset.append(new)
-                config.log.warning("%s not found. Spoofing an empty entry" % g)
-
-        if subset:
-            nl = genelist()
-            nl.load_list(subset)
-
-            # This is a kind of peculiar way of doing it...
-            self.draw.bar_chart(filename=filename, genelist=nl, data="conditions",
-                errs_are_absolute=errs_are_absolute,
-                labels=labels, cond_names=self._conditions,
-                **kargs)
-
-    def hist(self, filename=None, range=None, suppress_zeros=True, log=None, kde=False,
-        covariance=0.2, bins=50, color='grey', legend=True, **kargs):
+    def hist(self,
+             filename: str,
+             range=None, suppress_zeros=True, log=None, kde=False,
+             covariance=0.2, bins=50,
+             color: str = 'grey', legend=True, **kargs):
         """
         **Purpose**
             Draw a normal histogram of the expression values
@@ -2967,10 +2374,6 @@ class expression(base_expression):
         **Returns**
 
         """
-        assert filename, "Need filename, leh!"
-
-        binned_data = {}
-
         fig = self.draw.getfigure(**kargs)
         ax = fig.add_subplot(111)
 
@@ -3003,13 +2406,20 @@ class expression(base_expression):
         real_filename = self.draw.savefigure(fig, filename)
 
         config.log.info("hist: Saved '%s'" % real_filename)
-        return({"data": all_data, "labels": self._conditions})
+        return {"data": all_data, "labels": self._conditions}
 
-    def tree(self, mode="conditions", filename=None, row_name_key=None,
-        _data=None, # supply your own data matrix, should be numpy array;
-        cluster_mode="euclidean", color_threshold=None, label_size=6, cut=False,
-        radial=False, optimal_ordering=True,
-        **kargs):
+    def tree(self,
+             mode="conditions",
+             filename=None,
+             row_name_key=None,
+             _data=None, # supply your own data matrix, should be numpy array;
+             cluster_mode="euclidean",
+             color_threshold=None,
+             label_size=6,
+             cut=False,
+             radial=False,
+             optimal_ordering=True,
+             **kargs):
         """
         **Purpose**
             Draw a hierarchical clustered tree of either the 'conditions' or 'rows'
@@ -3081,8 +2491,6 @@ class expression(base_expression):
 
         if "bracket" in kargs: # done here so clustering is performed on bracketed data
             data = self.draw.bracket_data(data, kargs["bracket"][0], kargs["bracket"][1])
-            vmin = kargs["bracket"][0]
-            vmax = kargs["bracket"][1]
 
         if mode == "conditions": # Use the condition names for rows:
             row_names = self._conditions
@@ -3110,6 +2518,7 @@ class expression(base_expression):
         ax.set_xticklabels("")
         ax.tick_params(top=False, bottom=False, left=False, right=False)
 
+        ret = None
         if cut:
             # I believe that the old code is actually correct
             ret = []
@@ -3163,189 +2572,7 @@ class expression(base_expression):
 
         if not cut:
             ret = {"dendrogram": a, "linkage": link, "distance": dist}
-        return(ret)
-
-    def radial_tree(self, mode="conditions", filename=None, row_name_key=None,
-        cluster_mode="euclidean", color_threshold=None, label_size=7, cut=False,
-        radial=False,
-        **kargs):
-        """
-        **Purpose**
-            Draw a hierarchical clustered tree of either the 'conditions' or 'rows'
-
-            In this version the output is a radial tree, with the root at the center.
-
-        **Arguments**
-            filename (Required)
-                filename to save an image to.
-
-            mode (Optional, default="conditions")
-                cluster either the "conditions" or the "rows" or "genes". (rows are usually genes)
-
-            row_name_key (Optional, default=None)
-                A key to use for the row_names, if mode == "row"
-
-            cluster_mode (Optional, default="euclidean")
-                A metric to cluster the data by.
-
-            color_threshold (Optional, default=None)
-                By default tree() uses the Scipy/MATLAB default colours to signify
-                links with similar distances. Set to -1 to change the tree to all blue.
-
-                see scipy.cluster.hierarch.dendrogram
-
-            label_size (Optional, default=7)
-                The size of the text attached to the leaf labels.
-
-            cut (Optional, default=False)
-                the cut threshold on the tree, to select groups and return the cut.
-                Will draw a line on the dendrgram tree indicating its position.
-                The value should range from 0..1.0
-
-                Note that if cut is used then row_name_key must also be valid
-
-                Also note that the order of the clusters returned is random.
-
-            bracket (Optional, default=False)
-                The min and max to bracket the data. This is mainly here for compatibility with heatmap()
-                So that the row/col trees in heatmap and here exactly match
-
-        **Returns**
-            if cut is False:
-                The Tree in a dictionary {"dendrogram": ..., "linkage": ..., "distance": ...}
-            if cut is True:
-                A dict of genelists, containing all of the items from the cut.
-
-        """
-        config.log.warning('radial_tree: is currently experimental!')
-
-        from . import radial_tree
-
-        valid_modes = ("conditions", "rows", "genes")
-        assert mode in valid_modes, "'%s' not a valid mode" % mode
-        if cut:
-            assert cut >= 0.0 and cut <= 1.0, "cut '%.2f' must be between 0 and 1.0" % cut
-            assert row_name_key, "'row_name_key' must also be valid"
-
-        if "size" not in kargs: # resize if not specified
-            kargs["size"] = (6,6)
-
-        fig = self.draw.getfigure(**kargs)
-        data = numpy.array(self.serialisedArrayDataList) # get a copy
-
-        if "log" in kargs:
-            data = self.__log_transform_data(self.serialisedArrayDataList, log=kargs["log"])
-
-        if "bracket" in kargs: # done here so clustering is performed on bracketed data
-            # And will result in the same clustering as in heatmaps.
-            data = self.draw.bracket_data(data, kargs["bracket"][0], kargs["bracket"][1])
-            vmin = kargs["bracket"][0]
-            vmax = kargs["bracket"][1]
-
-        if mode == "conditions": # Use the condition names for rows:
-            row_names = self._conditions
-        elif mode in ["rows", "genes"]:
-            data = data.T
-            row_names = self[row_name_key] if row_name_key else None
-        # from scipy;
-        # generate the dendrogram
-        dist = pdist(data, metric=cluster_mode)
-        if cut or color_threshold: # override color_threshold with cut
-            color_threshold = cut
-            color_threshold = color_threshold*((dist.max()-dist.min())+dist.min()) # convert to local measure
-
-        link = linkage(dist, 'complete', metric=cluster_mode)
-
-        rtree = radial_tree.tree(link)
-
-        ax = fig.add_subplot(111)
-        rtree = radial_tree.tree(link)
-        rtree.draw()
-
-        #ax.set_frame_on(False)
-        #ax.set_xticklabels("")
-        #ax.tick_params(top="off", bottom="off", left="off", right="off")
-
-        if cut:
-            # Probably too tough to support?
-            # I believe that the old code is actually correct
-            ret = []
-            config.log.info("radial_tree: Using local threshold '%.2f'" % color_threshold)
-            clus = scipy.cluster.hierarchy.fcluster(link, color_threshold, 'distance')
-            for i, net in enumerate(sorted(set(clus))):
-                # get all of the gene names back out.
-                idxs = [idx for idx, x in enumerate(clus) if x == net]
-                newl = [{row_name_key: row_names[idx]} for idx in idxs]
-                newgl = genelist()
-                newgl.load_list(newl)
-                ret.append(newgl)
-
-            ax.axvline(color_threshold, color="grey", ls=":")
-            config.log.info("radial_tree: Found %s clusters" % len(ret))
-
-        # Use the tree to reorder the data.
-        #row_names = a["ivl"]
-        #[t.set_fontsize(label_size) for t in ax.get_yticklabels()]
-
-        #self.draw.do_common_args(ax, **kargs) # broken!?
-        if filename:
-            real_filename = self.draw.savefigure(fig, filename)
-            config.log.info("radial_tree: Saved '%s'" % real_filename)
-
-        if not cut:
-            ret = {"dendrogram": a, "linkage": link, "distance": dist}
-        return(ret)
-
-    def gene_curve(self, key=None, values=None, filename=None, moving_average=None,
-        **kargs):
-        """
-        **Purpose**
-            Draw all of the genes specified on a single axis.
-
-        **Arguments**
-            key (Required)
-                The key to use to match to items found in values
-
-            values (Required)
-                The values to match, should be a list or other iterable
-
-            filename (Required)
-                the filename to save to
-
-            moving_average (Optional, default=False)
-                use a moving average to smooth the gene curves.
-                If set then should be an integer specifying the number of neighboring bins to use
-
-        **Returns**
-            A file in filename and None
-        """
-        assert key, "Must specify key"
-        assert values, "must specify values"
-        assert filename, "must specify filename to save to"
-
-        if "aspect" not in kargs:
-            kargs["aspect"] = "wide"
-
-        keeps = frozenset(values)
-
-        x_data = numpy.arange(len(self._conditions))
-
-        data = {i[key]: i["conditions"] for i in self.linearData if i[key] in keeps}
-        fig = self.draw.getfigure(**kargs)
-
-        ax = fig.add_subplot(111)
-
-        for k in data:
-            if moving_average:
-                x_data, y_data = utils.movingAverage(data[k], window=moving_average)
-                ax.plot(x_data, y_data, label=k)
-            else:
-                ax.plot(x_data, data[k], label=k)
-
-        ax.legend()
-        self.draw.do_common_args(ax, **kargs)
-        actual_filename = self.draw.savefigure(fig, filename)
-        config.log.info("gene_curve: Saved '%s'" % actual_filename)
+        return ret
 
     def correlation_heatmap(self,
         axis="conditions",
@@ -3355,7 +2582,7 @@ class expression(base_expression):
         aspect="square",
         bracket=(0,1),
         optimal_ordering=True,
-        **kargs):
+        **kargs) -> dict:
         """
         **Purpose**
             Plot a heatmap of the (R, R^2, Pearson or Spearman) correlation for all pairs of
@@ -3443,76 +2670,8 @@ class expression(base_expression):
             bracket=bracket, aspect=aspect, row_names=labels, col_names=labels,
             colbar_label="Correlation (%s)" % mode, optimal_ordering=optimal_ordering, **kargs)
         config.log.info("correlation_heatmap: Saved '%s'" % results["real_filename"])
+
         return {"data": results["reordered_data"], "labels": results["reordered_cols"]}
-
-    def closest_correlate(self, target_condition, number=5, cut_off=0.7, method="r2",
-        pretty_print=False, **kargs):
-        """
-
-        **Purpose**
-            Find the closest correlating samples to <target_condition>
-
-        **Arguments**
-            target_condition (Required)
-                The name of the target condition to find the closest correlates for
-
-            number (Optional, default=5)
-                report <number> closest correlates
-
-            cut_off (Optional, default=0.7)
-                Do not report a correlate if it falls below the <cut_off> value
-
-            method (Optional, default="r2")
-                The method to use for the correlation, must be one of:
-                "r", "r2", "spearman", "pearson"
-
-            pretty_print (Optional, default=False)
-                By default closest_correlate dumps it all in a fiddly dict.
-                With this enabled instead closest_correlate() will print it to the screen
-                nicely formatted.
-
-        **Returns**
-            A list of dictionaries containing the closest correlations, their rank
-            and their correlation score
-
-        """
-        assert target_condition in self._conditions, "closest_correlate: '%s' condition was not found" % target_condition
-        assert method in ("r", "r2", "pearson", "spearman"), "closest_correlate: method '%s' not recognised" % method
-
-        # get all the correlations:
-
-        res = []
-        x = self.getDataForCondition(target_condition)
-
-        for ic1, c1 in enumerate(self._conditions):
-            if c1 != target_condition:
-                y = self.getDataForCondition(c1)
-                if method in ("r", "r2"):
-                    arbr = scipy.polyfit(x, y, 1)
-                    xr = scipy.polyval(arbr, x)
-                    slope, intercept, r_value, p_value, std_err = scipy.stats.linregress(x,y)
-                    if method == "r":
-                        correlation = r_value
-                    elif method == "r2":
-                        correlation = r_value**2
-
-                elif method == "pearson":
-                    correlation, p_value = scipy.stats.pearsonr(x, y)
-                elif method == "spearman":
-                    correlation, p_value = scipy.stats.spearmanr(x, y)
-
-                if correlation > cut_off:
-                    res.append({"name": c1, "correlation": correlation})
-
-        # sort the dict by correlation:
-        res = sorted(res, key=itemgetter("correlation"))
-        res.reverse()
-
-        if pretty_print:
-            for rank, item in enumerate(res):
-                print("%s:\t%s (%.3f)" % (rank+1, item["name"], item["correlation"]))
-
-        return res
 
     def cut(self, function):
         """
@@ -3526,7 +2685,7 @@ class expression(base_expression):
             for item in self:
                 if function(item):
                     newlist.append(item)
-            return(newlist)
+            return newlist
 
         **Arguments**
             function (Required)
@@ -3548,14 +2707,14 @@ class expression(base_expression):
                 newl.append(item)
 
         if not newl:
-            config.log.info("cut: result of cut() is empty!")
-            return(None)
+            config.log.warning("cut: result of cut() is empty!")
+            return None
 
-        cc = self.shallowcopy() # going to replace linearData.
-        cc.linearData = newl
-        cc._optimiseData()
+        cutted_list = self.shallowcopy() # going to replace linearData.
+        cutted_list.linearData = newl
+        cutted_list._optimiseData()
 
-        return(cc)
+        return cutted_list
 
     def barh_single_item(self,
         key=None,
@@ -3755,17 +2914,17 @@ class expression(base_expression):
         return item
 
     def violinplot_by_conditions(self,
-        filename:str,
-        key:str,
-        value:str,
-        condition_classes,
-        class_order,
-        log=False,
-        log_pad=0.1,
-        title=None,
-        ylims=None,
-        colors=None,
-        **kargs):
+                                 filename:str,
+                                 key:str,
+                                 value:str,
+                                 condition_classes,
+                                 class_order,
+                                 log=False,
+                                 log_pad=0.1,
+                                 title:str = None,
+                                 ylims=None,
+                                 colors=None,
+                                 **kargs) -> dict | None:
         """
         **Purpose**
             draw a bean plot by merging the conditions together for each item in condition_classes
@@ -3803,7 +2962,8 @@ class expression(base_expression):
                 yticklabel_fontsize - y tick labels fontsizes
 
                 hori_space (default=0.5)
-                vert_space (default=0.75) - a special arg to help pad the barchart up when using very long plots with a ot of samples
+                vert_space (default=0.75) - a special arg to help pad the barchart up when using very long plots with a
+                    lot of samples
 
             colors (Optional, default=None)
                 either a single color for the violins, or a list of colors (one for each violin).
@@ -4012,7 +3172,7 @@ class expression(base_expression):
 
         if not data:
             config.log.warning("time_course_plot: '%s:%s' not found in this list, not saving" % (key, value))
-            return(None)
+            return None
 
         data = list(data["conditions"])
 
@@ -4037,8 +3197,9 @@ class expression(base_expression):
 
         self.draw.do_common_args(ax, **kargs)
         actual_filename = self.draw.savefigure(fig, filename)
+
         config.log.info("time_course_plot: Saved '%s'" % actual_filename)
-        return(actual_filename)
+        return actual_filename
 
     def fc_scatter(self,
         cond1:str,
@@ -4205,111 +3366,15 @@ class expression(base_expression):
         config.log.info("fc_scatter: Saved '%s'" % actual_filename)
         return None
 
-    def kmeans(self, filename=None, key=None, seeds=None, dowhiten=True, plotseeds=True, **kargs):
-        """
-        **Purpose**
-            perform k-means clustering on the expression data.
-
-            There are two modes to k-means: Either randomly gather
-            patterns from the data or the user can provide the initial patterns to
-            cluster around.
-
-            Output a stack of plots and return the groups
-
-        **Arguments**
-            filename (Optional)
-                filename to save the profiles to
-
-            key (Optional)
-                A key to use to extract the initial values from
-
-            seeds (Optional)
-                If you send a number:
-                    kmeans() will select 0..seeds randomly from the data
-                If seeds is a genelist
-                    For each item in the genelist, k-means cluster around that
-                    value.
-
-            dowhiten (Optional, default=True)
-                'whiten' the data, i.e. standardise the variation.
-                This can be a bad idea if your data is already heavily normalised (i.e.
-                variation has already been controlled).
-
-            plotseeds (Optional, default=False)
-                don't plot the seeds
-
-        **Returns**
-            A dictionary containing keys either from the names of the seeds or the random
-            group from the seed
-        """
-
-        # expression table needs to be transformed.
-        data = numpy.array(self.serialisedArrayDataList).T
-
-        if dowhiten:
-            config.log.info("kmeans: whiten...")
-            wt = whiten(data) # features are columns
-        else:
-            wt = data
-
-        if isinstance(seeds, int):
-            seeds = seeds
-            seed_names = None
-        else: # assume genelist
-            assert key, "You must specify a key"
-            cents = []
-            seed_names = []
-            for i in seeds:
-                col = self.index(key, i[key])# I need to know the column numbers for each item in seeds:
-                cents.append(self[col]["conditions"])
-                seed_names.append(i[key])
-            seeds = numpy.array(cents)
-
-        config.log.info("kmeans: kmeans...")
-        centroids, variance = kmeans(wt, seeds)
-
-
-        config.log.info("kmeans: vq...")
-        code, distance = vq(wt, centroids)
-
-        clusters = {}
-        for feature, cluster in enumerate(code):
-            if not cluster in clusters:
-                clusters[cluster] = []
-            clusters[cluster].append(data[feature])
-
-        # Guess a suitable arrangement
-        sq = math.ceil(math.sqrt(len(clusters)))
-        if not "size" in kargs:
-            kargs["size"] = (sq*2, sq*2)
-
-        fig = self.draw.getfigure(**kargs)
-
-        fig.subplots_adjust(0.01, 0.01, 0.98, 0.98, wspace=0.15, hspace=0.15)
-
-        for i, k in enumerate(clusters):
-            ax = fig.add_subplot(sq, sq, i+1)
-            ta = numpy.array(clusters[k])
-            ax.plot(ta.T, alpha=0.1, color="grey")
-
-            if seed_names:
-                # plot he original centroid:
-                if plotseeds:
-                    ax.plot(cents[i], color="black")
-                ax.set_title("%s (%s)" % (seed_names[i], len(clusters[k])), size=6)
-            else:
-                ax.set_title("Cluster %s (%s)" % (k+1, len(clusters[k])), size=6)
-
-            ax.set_xlim([-1,len(self._conditions)])
-            #ax.set_xticklabels("")
-            #ax.set_yticklabels("")
-
-        actual_filename = self.draw.savefigure(fig, filename)
-        config.log.info("kmeans: Saved '%s'" % actual_filename)
-        return actual_filename
-
-    def bundle(self, filename=None, key=None, seeds=None, plotseeds=True, Z=0.9, mode="pearsonr",
-        negative_correlations=False, **kargs):
+    def bundle(self,
+               filename=None,
+               key=None,
+               seeds=None,
+               plotseeds=True,
+               Z=0.9,
+               mode="pearsonr",
+               negative_correlations=False,
+               **kargs):
         """
         **Purpose**
             perform 'gene-bundling' on the expression data.
@@ -4351,11 +3416,10 @@ class expression(base_expression):
 
             {"<seed>": genelist(), "<seed2>": genelist(), ...}
         """
-        assert mode in ("pearsonr", "spearmanr"), "bundle: '%s' mode not found!" % mode
+        assert mode in ("pearsonr", "spearmanr"), f"bundle: '{mode}' mode not found!"
 
         # Get the expression data.
         data = numpy.array(self.serialisedArrayDataList).T
-
         stds = numpy.std(data, axis=0)
 
         centroids = []
@@ -4439,15 +3503,15 @@ class expression(base_expression):
         return res
 
     def volcano(self,
-        condition_name,
-        p_value_key,
-        label_key=None,
-        filename=None,
-        label_fontsize:int=6,
-        label_significant=0.01,
-        highlights=None,
-        highlight_key=None,
-        **kargs):
+                condition_name,
+                p_value_key,
+                label_key=None,
+                filename=None,
+                label_fontsize:int=6,
+                label_significant=0.01,
+                highlights=None,
+                highlight_key=None,
+                **kargs):
         """
         **Purpose**
             draw a Volcano plot (fold change versus P/Q-value
@@ -4495,11 +3559,14 @@ class expression(base_expression):
             xlabel, ylabel, title, log (set this to the base to log the data by),
             xlims, ylims, spot_size,
 
+            topN (Optional, default=False)
+                A kind of hack for a particular figure
+
         **Returns**
             the actual filename saved as and a new image in filename.
         """
         assert filename, "No filename specified"
-        assert condition_name in self.serialisedArrayDataDict, "%s condition not found" % x_condition_name
+        assert condition_name in self.serialisedArrayDataDict, "%s condition not found" % condition_name
         assert p_value_key in self.keys(), f'"{p_value_key}" p_value_key not found in this list'
         if highlights:
             assert highlight_key, 'highlight_key must hold a value if highlights=True'
@@ -4554,7 +3621,7 @@ class expression(base_expression):
         return real_filename
 
     def scatter_expression_two_genes(self, filename, gene_name_x, gene_name_y, cols, search_key='name'):
-        '''
+        """
         **Purpose**
             Plot a 2D scatter plot for 2 genes, with KDE density plots on the x and y axis.
             Best if you have several hundered samples
@@ -4577,7 +3644,7 @@ class expression(base_expression):
         **Returns**
             The actual filename
 
-        '''
+        """
         assert len(cols) == len(self.getConditionNames()), 'the length of the colors does not equal the number of conditions'
 
         from seaborn import kdeplot
@@ -4619,7 +3686,6 @@ class expression(base_expression):
             cx = []
             cy = []
             for x, y, c in zip(x_genes, y_genes, cols):
-                print(x,y,c)
                 if c == col:
                     cx.append(x)
                     cy.append(y)

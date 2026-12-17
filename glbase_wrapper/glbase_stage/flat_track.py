@@ -7,8 +7,15 @@ New reimplementation using hdf5.
 
 """
 
-import pickle, sys, os, struct, configparser, math, zlib
+import pickle
+import sys
+import os
+import struct
+import configparser
+import math
+import zlib
 from operator import itemgetter
+from typing import Iterable, Any
 
 from .location import location
 
@@ -32,12 +39,14 @@ else:
 positive_strand_labels = frozenset(["+", "1", "f", "F", 1])
 negative_strand_labels = frozenset(["-", "0", "r", "R", -1, 0, "-1"])
 
+
 class flat_track():
     def __init__(self,
-        filename:str=None,
-        name:str=None,
-        new:str=False,
-        bin_format='f'):
+                 filename: str = None,
+                 name: str = None,
+                 new: str = False,
+                 bin_format:str = 'f'
+                 ):
         """
         **Purpose**
             track definition, used for things like sequence reads across the genome
@@ -77,7 +86,7 @@ class flat_track():
             self.meta_data = self.hdf5_handle.attrs
 
             self.draw = draw()
-            config.log.info('Setup new "{0}" flat file' .format(filename))
+            config.log.info(f'Setup new "{filename}" flat file')
 
         else: # old
             try:
@@ -265,17 +274,18 @@ class flat_track():
         self.hdf5_handle.create_dataset('all_chrom_names', (len(self.chrom_names), 1), 'S10', dat)
 
     def pileup(self,
-        genelists=None,
-        filename=None,
-        scaled=None,
-        scaled_view_fraction=0.5,
-        window_size=None,
-        average=True,
-        background=None,
-        mask_zero=False,
-        respect_strand=True,
-        norm_by_read_count=True,
-        **kargs):
+               genelists=None,
+               filename: str = None,
+               scaled: bool =  None,
+               scaled_view_fraction: float = 0.5,
+               window_size: int = None,
+               average: bool = True,
+               background=None,
+               mask_zero: bool = False,
+               respect_strand: bool = True,
+               norm_by_read_count: bool = True,
+               **kargs
+               ):
         """
         **Purpose**
             Draw a set of pileup count scores (averages or cumulative scores)
@@ -343,7 +353,6 @@ class flat_track():
             background returns an average of the list of background peaks.
 
         """
-        # Common cleanup
         assert genelists, "genelists is None?"
         assert scaled is not None, 'You must specify if scaled is True or False'
 
@@ -372,6 +381,7 @@ class flat_track():
                 respect_strand=respect_strand,
                 norm_by_read_count=norm_by_read_count,
                 **kargs)
+
         else:
             ret = self._pileup_unscaled(
                 genelists=genelists,
@@ -386,8 +396,17 @@ class flat_track():
 
         return ret
 
-    def _pileup_unscaled(self, genelists=None, filename=None, window_size=None, average=True,
-        background=None, mask_zero=False, respect_strand=True, norm_by_read_count=True, **kargs):
+    def _pileup_unscaled(self,
+                         genelists=None,
+                         filename=None,
+                         window_size=None,
+                         average=True,
+                         background=None,
+                         mask_zero: bool = False,
+                         respect_strand: bool = True,
+                         norm_by_read_count: bool = True,
+                         **kargs
+                         ):
 
         read_count = 1.0
         if norm_by_read_count:
@@ -395,6 +414,7 @@ class flat_track():
             if read_count <= 0:
                 raise AssertionError('norm_by_read_count=True, but this flat_track has no total number of reads')
 
+        __block_miss_warning_done = False
         all_hists = {}
 
         fig = self._draw.getfigure(**kargs)
@@ -443,10 +463,16 @@ class flat_track():
                     # chr9_GL000201_RANDOM:-500-1500
                     # Check for a block miss:
                     if len(a) < loc_span: # This should be a very rare case...
-                        config.log.warning('Block miss (short)')
+                        if not __block_miss_warning_done:
+                            config.log.warning(f'Block miss (short), len={len(a)}, loc_span={loc_span}, loc={i["loc"]}')
+                            __block_miss_warning_done = True
+
                         num_missing = loc_span - len(a)
                         ad = numpy.zeros(num_missing, dtype=float)
                         a = numpy.append(a, ad)
+
+                    a[numpy.isnan(a)] = 0
+                    a[numpy.isinf(a)] = 0
 
                     hist += a
 
@@ -547,7 +573,7 @@ class flat_track():
 
         config.log.info("pileup(scaled=False): Saved '{}'".format(actual_filename))
 
-        return (all_hists, bkgd)
+        return {'hist': all_hists, 'bkgd': bkgd}
 
     def _pileup_scaled(self,
         scaled_view_fraction=None,
@@ -605,8 +631,8 @@ class flat_track():
                 center = self.get(None, c=loc_chrom, left=loc['left'], rite=loc['right'], strand="+")#[0:window_size*2] # mask_zero is NOT asked of here. because I need to ignore zeros for the average calculation (below)
                 rite_flank = self.get(None, c=loc_chrom, left=loc['right'], rite=loc['right']+window_size, strand="+")
 
-                if center.size < 100:
-                    config.log.warning(f'center is shorter than 100 bp {loc}, skipping')
+                if center.size < 50:
+                    config.log.warning(f'center is shorter than 50 bp {loc}, skipping')
                     continue
 
                 # scale center to 0 1000
@@ -647,9 +673,9 @@ class flat_track():
                 '''
 
             if average and mask_zero:
-                left_hist /= counts
-                center_hist /= counts
-                rite_hist /= counts
+                left_hist /= read_count
+                center_hist /= read_count
+                rite_hist /= read_count
 
             elif average and not mask_zero:
                 left_hist /= len(gl)
@@ -681,8 +707,11 @@ class flat_track():
 
         ax.set_ylabel("Magnitude")
 
-        ax.set_xticks([0, half_scale, half_scale+full_scale, half_scale+full_scale+half_scale])
-        ax.set_xticklabels(['-{} kbp'.format(window_size//1000), 'left', 'right', '{} kbp'.format(window_size//1000)])
+        ticks = [0, half_scale, half_scale+full_scale, half_scale+full_scale+half_scale]
+        tick_labels = ['-{} kbp'.format(window_size//1000), 'left', 'right', '{} kbp'.format(window_size//1000)]
+
+        ax.set_xticks(ticks)
+        ax.set_xticklabels(tick_labels)
         ax.axvline(half_scale, ls=":", color="grey")
         ax.axvline(half_scale+full_scale, ls=":", color="grey")
         ax.set_xlabel('Base pairs (bp)')
@@ -695,7 +724,7 @@ class flat_track():
 
         config.log.info(f"pileup(): Saved '{actual_filename}'")
 
-        return (all_hists, bkgd)
+        return {'hist': all_hists, 'bkgd': bkgd, 'ticks': ticks, 'tick_labels': tick_labels}
 
         '''
         bkgd = None
@@ -762,13 +791,25 @@ class flat_track():
             bkgd = None
         '''
 
-
-    def heatmap(self, filename=None, genelist=None, scaled_view_fraction=0.5,
-        scaled=False, distance=1000, read_extend=200, log=2,
-        bins=200, sort_by_intensity=True, raw_heatmap_filename=None, bracket=None,
-        pointify=True, respect_strand=False, cmap=cm.plasma, norm_by_read_count=False,
-        log_pad=None, imshow=True,
-        **kargs):
+    def heatmap(self,
+                filename: str = None,
+                genelist = None,
+                scaled_view_fraction: float = 0.5,
+                scaled: bool = False,
+                distance: int = 1000,
+                read_extend: int = 200,
+                log: int = 2,
+                bins: int = 200,
+                sort_by_intensity: bool = True,
+                raw_heatmap_filename: Any = None,
+                bracket: Any = None,
+                pointify: bool = True,
+                respect_strand: bool = False,
+                cmap: Any = cm.plasma,
+                norm_by_read_count: bool = False,
+                log_pad: Any = None,
+                imshow: bool = True,
+                **kargs: Any) -> Any:
         """
         **Purpose**
             Draw a heatmap of the seq tag density drawn from a genelist with a "loc" key.
@@ -1075,16 +1116,15 @@ class flat_track():
             center = self.get(None, c=loc_chrom, left=loc['left'], rite=loc['right'], strand="+")#[0:window_size*2] # mask_zero is NOT asked of here. because I need to ignore zeros for the average calculation (below)
             rite_flank = self.get(None, c=loc_chrom, left=loc['right'], rite=loc['right']+distance, strand="+")
 
-            if center.size < 100:
-                config.log.warning('center is shorter than 100 bp {}, skipping'.format(loc))
+            if center.size < 50:
+                config.log.warning('center is shorter than 50 bp {}, skipping'.format(loc))
 
             if respect_strand:
                 # positive strand is always correct, so I leave as is.
                 # For the reverse strand all I have to do is flip the array.
                 if read[1] in negative_strand_labels:
-                    left_flank = left_flank[::-1]
+                    left_flank, rite_flank = rite_flank[::-1], left_flank[::-1]  # And flip the 5' and 3' regions;
                     center = center[::-1]
-                    rite_flank = rite_flank[::-1]
 
             # interpolate the middle
             # The interpolation size will be based on
